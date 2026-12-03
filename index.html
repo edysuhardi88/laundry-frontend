@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0284c7" />
+  <title>LaundryPOS - Manajemen Laundry</title>
+  <link rel="manifest" href="./manifest.json" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="./app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  <style>
+    [x-cloak] { display: none !important; }
+    @media print {
+      body * { visibility: hidden; }
+      #print-area, #print-area * { visibility: visible; }
+      #print-area { position: fixed; left: 0; top: 0; width: 58mm; font-size: 11px; }
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 antialiased select-none" x-data="laundryApp()" x-init="init()">
+
+  <!-- Toast Notification -->
+  <div x-show="toast.show" x-transition x-cloak
+       class="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium text-white max-w-xs text-center"
+       :class="toast.type === 'error' ? 'bg-rose-600' : 'bg-emerald-600'">
+    <span x-text="toast.msg"></span>
+  </div>
+
+  <!-- Loading Overlay -->
+  <div x-show="loading" x-cloak class="fixed inset-0 bg-slate-900/30 backdrop-blur-[1px] z-40 flex items-center justify-center">
+    <div class="bg-white px-5 py-3 rounded-2xl shadow-xl flex items-center gap-3">
+      <div class="w-5 h-5 border-2 border-sky-600 border-t-transparent rounded-full animate-spin"></div>
+      <span class="text-sm font-semibold text-slate-700">Memproses...</span>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- 1. HALAMAN LOGIN                                          -->
+  <!-- ========================================================= -->
+  <div x-show="view === 'login'" x-cloak class="min-h-screen flex flex-col justify-center px-5 py-8 max-w-md mx-auto">
+    <div class="bg-white rounded-3xl shadow-sm border border-slate-200 p-6">
+      <div class="text-center mb-6">
+        <div class="w-14 h-14 bg-sky-600 text-white rounded-2xl mx-auto flex items-center justify-center text-2xl font-bold shadow-md shadow-sky-200">
+          L
+        </div>
+        <h1 class="text-xl font-bold mt-3 text-slate-900">LaundryPOS Cloud</h1>
+        <p class="text-xs text-slate-500 mt-1">Masuk ke akun kasir atau pemilik outlet</p>
+      </div>
+
+      <form @submit.prevent="handleLogin" class="space-y-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Kode Outlet (Tenant ID)</label>
+          <input type="text" x-model="tenantId" placeholder="contoh: toko_berkah"
+                 class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-sky-600" required />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Username</label>
+          <input type="text" x-model="loginForm.username" placeholder="admin / kasir1"
+                 class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-sky-600" required />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Password</label>
+          <input type="password" x-model="loginForm.password" placeholder="••••••"
+                 class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-sky-600" required />
+        </div>
+        <button type="submit"
+                class="w-full bg-sky-600 hover:bg-sky-700 active:scale-[0.99] text-white font-semibold py-3 rounded-xl shadow-sm transition">
+          Masuk Sekarang
+        </button>
+      </form>
+
+      <div class="mt-5 pt-4 border-t border-slate-100 flex flex-col gap-2 text-center">
+        <button @click="view = 'track'" class="text-xs font-semibold text-sky-600 hover:underline">
+          Pelanggan? Cek Status Cucian di Sini →
+        </button>
+        <button @click="showServerConfig = !showServerConfig" class="text-[11px] text-slate-400 hover:text-slate-600">
+          Atur URL Worker API
+        </button>
+        <div x-show="showServerConfig" class="mt-2 flex gap-2">
+          <input type="url" x-model="apiUrl" class="flex-1 px-2.5 py-1.5 text-xs border rounded-lg" placeholder="https://...workers.dev" />
+          <button @click="saveServerUrl" class="px-3 py-1.5 bg-slate-800 text-white text-xs rounded-lg">Simpan</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- 2. HALAMAN TRACKING PUBLIK (TANPA LOGIN)                  -->
+  <!-- ========================================================= -->
+  <div x-show="view === 'track'" x-cloak class="min-h-screen max-w-md mx-auto px-4 py-6">
+    <div class="flex items-center justify-between mb-4">
+      <h1 class="text-lg font-bold text-slate-900">Lacak Status Cucian</h1>
+      <button x-show="!token" @click="view = 'login'" class="text-xs font-semibold text-sky-600">Login Kasir</button>
+      <button x-show="token" @click="view = 'orders'" class="text-xs font-semibold text-sky-600">← Kembali</button>
+    </div>
+
+    <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 mb-4">
+      <div class="grid grid-cols-2 gap-2 mb-3">
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-500 mb-1">Kode Outlet</label>
+          <input type="text" x-model="trackForm.tenant" class="w-full px-3 py-2 border rounded-xl text-sm" placeholder="toko_berkah" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-500 mb-1">Nomor Nota</label>
+          <input type="text" x-model="trackForm.orderId" class="w-full px-3 py-2 border rounded-xl text-sm uppercase" placeholder="INV-261203-001" />
+        </div>
+      </div>
+      <button @click="fetchPublicTracking" class="w-full bg-sky-600 text-white font-semibold py-2.5 rounded-xl text-sm">
+        Cek Progres Cucian
+      </button>
+    </div>
+
+    <div x-show="trackError" class="bg-rose-50 text-rose-700 text-xs p-3.5 rounded-xl border border-rose-200 mb-4" x-text="trackError"></div>
+
+    <template x-if="trackResult">
+      <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 space-y-4">
+        <div class="flex justify-between items-start border-b pb-3">
+          <div>
+            <p class="text-xs text-slate-500" x-text="trackResult.shop_name"></p>
+            <h2 class="text-lg font-bold text-slate-900" x-text="trackResult.order_id"></h2>
+            <p class="text-xs text-slate-600 mt-0.5">Pelanggan: <span class="font-semibold" x-text="trackResult.customer_initial"></span></p>
+          </div>
+          <span class="px-2.5 py-1 rounded-full text-xs font-bold"
+                :class="trackResult.payment_status === 'LUNAS' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'"
+                x-text="trackResult.payment_status"></span>
+        </div>
+
+        <!-- Stepper Status -->
+        <div class="space-y-2.5 py-1">
+          <template x-for="(step, idx) in ['ANTRI', 'CUCI', 'SETRIKA', 'PACKING', 'SIAP_AMBIL', 'SELESAI']" :key="step">
+            <div class="flex items-center gap-3">
+              <div class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold"
+                   :class="statusStepIndex(trackResult.laundry_status) >= idx ? 'bg-sky-600 text-white' : 'bg-slate-200 text-slate-500'">
+                <span x-text="idx + 1"></span>
+              </div>
+              <span class="text-sm font-medium"
+                    :class="statusStepIndex(trackResult.laundry_status) >= idx ? 'text-slate-900 font-semibold' : 'text-slate-400'"
+                    x-text="step.replace('_', ' ')"></span>
+            </div>
+          </template>
+        </div>
+
+        <div class="bg-slate-50 p-3 rounded-xl text-xs space-y-1.5">
+          <div class="flex justify-between">
+            <span class="text-slate-500">Estimasi Selesai</span>
+            <span class="font-semibold" x-text="formatDate(trackResult.est_done_at)"></span>
+          </div>
+          <div class="flex justify-between" x-show="trackResult.rack_number">
+            <span class="text-slate-500">Nomor Rak / Loker</span>
+            <span class="font-bold text-sky-700" x-text="trackResult.rack_number"></span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-500">Total Tagihan</span>
+            <span class="font-bold" x-text="'Rp ' + formatNum(trackResult.grand_total)"></span>
+          </div>
+        </div>
+
+        <div>
+          <p class="text-xs font-semibold text-slate-600 mb-1.5">Rincian Item:</p>
+          <ul class="text-xs text-slate-700 space-y-1">
+            <template x-for="item in trackResult.items" :key="item.name">
+              <li class="flex justify-between">
+                <span x-text="item.name"></span>
+                <span class="font-medium" x-text="`${item.qty} ${item.unit}`"></span>
+              </li>
+            </template>
+          </ul>
+        </div>
+
+        <a x-show="trackResult.shop_wa"
+           :href="`https://wa.me/${trackResult.shop_wa}?text=${encodeURIComponent('Halo, saya ingin menanyakan nota ' + trackResult.order_id)}`"
+           target="_blank"
+           class="block w-full text-center bg-emerald-600 text-white font-semibold py-2.5 rounded-xl text-sm">
+          Hubungi Laundry via WhatsApp
+        </a>
+      </div>
+    </template>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- 3. AREA APLIKASI UTAMA (KASIR & OWNER)                    -->
+  <!-- ========================================================= -->
+  <div x-show="token && view !== 'login' && view !== 'track'" x-cloak class="min-h-screen pb-24 max-w-lg mx-auto">
+
+    <!-- Header Atas -->
+    <header class="bg-sky-600 text-white px-4 py-3.5 sticky top-0 z-20 shadow-sm flex items-center justify-between">
+      <div>
+        <h1 class="font-bold text-base leading-tight" x-text="settings.shop_name || 'LaundryPOS'"></h1>
+        <p class="text-[11px] text-sky-100">
+          <span x-text="user?.full_name"></span> • <span class="uppercase font-semibold" x-text="user?.role"></span>
+        </p>
+      </div>
+      <button @click="logout" class="text-xs bg-sky-700/80 hover:bg-sky-800 px-3 py-1.5 rounded-lg font-medium">
+        Keluar
+      </button>
+    </header>
+
+    <!-- TAB A: POS KASIR (INPUT TRANSAKSI) -->
+    <main x-show="view === 'pos'" class="p-4 space-y-4">
+      <!-- Data Pelanggan -->
+      <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 space-y-3 relative">
+        <h2 class="text-sm font-bold text-slate-800">1. Data Pelanggan</h2>
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-[11px] font-medium text-slate-500 mb-1">No. WhatsApp *</label>
+            <input type="tel" x-model="pos.customer_wa" @input.debounce.300ms="searchCustomerAuto"
+                   placeholder="08123456789" class="w-full px-3 py-2 border rounded-xl text-sm" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-medium text-slate-500 mb-1">Nama Pelanggan *</label>
+            <input type="text" x-model="pos.customer_name" placeholder="Ibu Sari"
+                   class="w-full px-3 py-2 border rounded-xl text-sm" />
+          </div>
+        </div>
+
+        <!-- Auto-complete Pelanggan Lama -->
+        <div x-show="customers.length > 0" class="bg-sky-50 border border-sky-200 rounded-xl p-2 space-y-1">
+          <p class="text-[10px] font-semibold text-sky-700 px-1">Pelanggan Terdaftar:</p>
+          <template x-for="c in customers" :key="c.customer_id">
+            <button type="button" @click="selectCustomer(c)"
+                    class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-100 text-xs flex justify-between">
+              <span class="font-semibold" x-text="c.name"></span>
+              <span class="text-slate-500" x-text="c.phone_wa"></span>
+            </button>
+          </template>
+        </div>
+      </div>
+
+      <!-- Pilih Layanan -->
+      <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 space-y-3">
+        <h2 class="text-sm font-bold text-slate-800">2. Pilih Layanan Cucian</h2>
+        <div class="flex gap-2">
+          <select x-model="pos.selectedServiceId" class="flex-1 px-3 py-2.5 border rounded-xl text-sm bg-white">
+            <template x-for="srv in activeServices" :key="srv.service_id">
+              <option :value="srv.service_id" x-text="`${srv.name} (Rp${formatNum(srv.price)}/${srv.unit})`"></option>
+            </template>
+          </select>
+          <input type="number" step="0.1" min="0.1" x-model="pos.qty" placeholder="Berat/Qty"
+                 class="w-20 px-2.5 py-2.5 border rounded-xl text-sm text-center font-semibold" />
+          <button type="button" @click="addToCart"
+                  class="bg-sky-600 text-white px-4 rounded-xl font-bold text-lg">+</button>
+        </div>
+
+        <!-- Daftar Keranjang -->
+        <div x-show="pos.cart.length > 0" class="divide-y border-t pt-2">
+          <template x-for="(item, idx) in pos.cart" :key="item.service_id">
+            <div class="py-2 flex items-center justify-between text-sm">
+              <div>
+                <p class="font-semibold text-slate-800" x-text="item.name"></p>
+                <p class="text-xs text-slate-500" x-text="`${item.qty} ${item.unit} × Rp${formatNum(item.price)}`"></p>
+              </div>
+              <div class="flex items-center gap-3">
+                <span class="font-bold text-slate-900" x-text="'Rp' + formatNum(item.total)"></span>
+                <button @click="removeFromCart(idx)" class="text-rose-500 font-bold text-xs px-2 py-1 bg-rose-50 rounded-lg">✕</button>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <!-- Pembayaran & Rak -->
+      <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 space-y-3">
+        <h2 class="text-sm font-bold text-slate-800">3. Pembayaran & Lokasi Rak</h2>
+
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-[11px] text-slate-500 mb-1">Diskon (Rp)</label>
+            <input type="number" min="0" x-model="pos.discount" @input="pos.paid_amount = posGrandTotal"
+                   class="w-full px-3 py-2 border rounded-xl text-sm" />
+          </div>
+          <div>
+            <label class="block text-[11px] text-slate-500 mb-1">Nomor Rak / Keranjang</label>
+            <input type="text" x-model="pos.rack_number" placeholder="Rak A-01"
+                   class="w-full px-3 py-2 border rounded-xl text-sm" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-[11px] text-slate-500 mb-1">Metode Bayar</label>
+            <select x-model="pos.payment_method" class="w-full px-3 py-2 border rounded-xl text-sm bg-white">
+              <option value="TUNAI">Tunai (Cash)</option>
+              <option value="QRIS">QRIS</option>
+              <option value="TRANSFER">Transfer Bank</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] text-slate-500 mb-1">Nominal Dibayar (0 = Bayar Nanti)</label>
+            <input type="number" min="0" x-model="pos.paid_amount"
+                   class="w-full px-3 py-2 border rounded-xl text-sm font-semibold text-emerald-700" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-[11px] text-slate-500 mb-1">Catatan Khusus (Noda / Parfum)</label>
+          <input type="text" x-model="pos.notes" placeholder="Pisahkan baju putih, parfum lavender"
+                 class="w-full px-3 py-2 border rounded-xl text-sm" />
+        </div>
+
+        <div class="bg-slate-900 text-white p-3.5 rounded-xl space-y-1">
+          <div class="flex justify-between text-xs text-slate-300">
+            <span>Total Tagihan</span>
+            <span class="text-base font-bold text-white" x-text="'Rp ' + formatNum(posGrandTotal)"></span>
+          </div>
+          <div class="flex justify-between text-xs text-emerald-400" x-show="posChange > 0">
+            <span>Kembalian</span>
+            <span class="font-bold" x-text="'Rp ' + formatNum(posChange)"></span>
+          </div>
+        </div>
+
+        <button @click="submitOrder"
+                class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3.5 rounded-xl shadow-sm text-sm">
+          Simpan Transaksi & Cetak Nota
+        </button>
+      </div>
+    </main>
+
+    <!-- TAB B: ANTREAN & STATUS CUCIAN -->
+    <main x-show="view === 'orders'" class="p-4 space-y-3">
+      <div class="flex gap-2">
+        <input type="search" x-model="orderSearch" placeholder="Cari nota, nama, WA, atau rak..."
+               class="flex-1 px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm" />
+        <button @click="bootstrapData" class="px-3.5 bg-white border border-slate-200 rounded-xl text-sm font-semibold">↻</button>
+      </div>
+
+      <!-- Filter Status Horizontal -->
+      <div class="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+        <template x-for="tab in ['ALL', 'ANTRI', 'CUCI', 'SETRIKA', 'PACKING', 'SIAP_AMBIL', 'BELUM_LUNAS', 'SELESAI']" :key="tab">
+          <button @click="orderFilter = tab"
+                  class="px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition"
+                  :class="orderFilter === tab ? 'bg-sky-600 text-white' : 'bg-white text-slate-600 border border-slate-200'"
+                  x-text="tab.replace('_', ' ')"></button>
+        </template>
+      </div>
+
+      <!-- Daftar Kartu Order -->
+      <div class="space-y-3">
+        <template x-for="ord in filteredOrders" :key="ord.order_id">
+          <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 space-y-2.5">
+            <div class="flex justify-between items-start">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="font-bold text-sm text-slate-900" x-text="ord.order_id"></span>
+                  <span x-show="ord.rack_number" class="px-2 py-0.5 bg-sky-100 text-sky-800 rounded text-[11px] font-bold"
+                        x-text="'Rak ' + ord.rack_number"></span>
+                </div>
+                <p class="text-sm font-semibold text-slate-700 mt-0.5" x-text="ord.customer_name"></p>
+                <p class="text-[11px] text-slate-400" x-text="formatDate(ord.created_at)"></p>
+              </div>
+              <div class="text-right">
+                <span class="inline-block px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 text-slate-800"
+                      x-text="ord.laundry_status.replace('_', ' ')"></span>
+                <p class="text-sm font-bold text-slate-900 mt-1" x-text="'Rp ' + formatNum(ord.grand_total)"></p>
+                <span class="text-[10px] font-bold"
+                      :class="ord.payment_status === 'LUNAS' ? 'text-emerald-600' : 'text-rose-600'"
+                      x-text="ord.payment_status"></span>
+              </div>
+            </div>
+
+            <!-- Ringkasan Item -->
+            <p class="text-xs text-slate-600 bg-slate-50 px-2.5 py-1.5 rounded-lg"
+               x-text="(ord.items || []).map(i => `${i.name} (${i.qty} ${i.unit})`).join(', ')"></p>
+
+            <!-- Tombol Aksi Cepat -->
+            <div class="grid grid-cols-4 gap-1.5 pt-1">
+              <button x-show="nextStatusLabel(ord.laundry_status)" @click="quickAdvanceStatus(ord)"
+                      class="col-span-2 bg-sky-600 text-white text-xs font-semibold py-2 rounded-xl">
+                → <span x-text="nextStatusLabel(ord.laundry_status)?.replace('_', ' ')"></span>
+              </button>
+              <button x-show="!nextStatusLabel(ord.laundry_status)" disabled
+                      class="col-span-2 bg-slate-100 text-slate-400 text-xs font-semibold py-2 rounded-xl">
+                Selesai
+              </button>
+              <button @click="openEditOrder(ord)" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold py-2 rounded-xl">
+                Edit/Bayar
+              </button>
+              <button @click="openReceiptModal(ord)" class="bg-emerald-50 text-emerald-700 text-xs font-semibold py-2 rounded-xl">
+                Nota/WA
+              </button>
+            </div>
+          </div>
+        </template>
+      </div>
+    </main>
+
+    <!-- TAB C: PENGELUARAN HARIAN -->
+    <main x-show="view === 'expenses'" class="p-4">
+      <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 space-y-3">
+        <h2 class="text-sm font-bold text-slate-800">Catat Pengeluaran Operasional</h2>
+        <div>
+          <label class="block text-xs text-slate-500 mb-1">Kategori</label>
+          <select x-model="expenseForm.category" class="w-full px-3 py-2.5 border rounded-xl text-sm bg-white">
+            <option>Bahan Baku (Detergen/Parfum)</option>
+            <option>Gas & Listrik</option>
+            <option>Plastik & Kemasan</option>
+            <option>Perawatan Mesin</option>
+            <option>Gaji / Konsumsi Karyawan</option>
+            <option>Lain-lain</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs text-slate-500 mb-1">Keterangan</label>
+          <input type="text" x-model="expenseForm.description" placeholder="Beli 2 jerigen detergen cair"
+                 class="w-full px-3 py-2.5 border rounded-xl text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-500 mb-1">Nominal (Rp)</label>
+          <input type="number" min="100" x-model="expenseForm.amount" placeholder="75000"
+                 class="w-full px-3 py-2.5 border rounded-xl text-sm font-bold" />
+        </div>
+        <button @click="submitExpense" class="w-full bg-rose-600 text-white font-semibold py-3 rounded-xl text-sm">
+          Simpan Pengeluaran
+        </button>
+      </div>
+    </main>
+
+    <!-- TAB D: LAPORAN KEUANGAN (KHUSUS OWNER) -->
+    <main x-show="view === 'report' && user?.role === 'OWNER'" class="p-4 space-y-4">
+      <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 space-y-3">
+        <h2 class="text-sm font-bold text-slate-800">Filter Periode Laporan</h2>
+        <div class="grid grid-cols-2 gap-2">
+          <input type="date" x-model="reportFilter.start_date" class="px-3 py-2 border rounded-xl text-xs" />
+          <input type="date" x-model="reportFilter.end_date" class="px-3 py-2 border rounded-xl text-xs" />
+        </div>
+        <button @click="loadReport" class="w-full bg-sky-600 text-white font-semibold py-2.5 rounded-xl text-sm">
+          Tampilkan Laporan
+        </button>
+      </div>
+
+      <template x-if="reportData">
+        <div class="space-y-3">
+          <div class="grid grid-cols-2 gap-3">
+            <div class="bg-white p-3.5 rounded-2xl border border-slate-200">
+              <p class="text-[11px] text-slate-500">Omzet Kotor (<span x-text="reportData.summary.total_orders"></span> nota)</p>
+              <p class="text-base font-bold text-slate-900 mt-1" x-text="'Rp ' + formatNum(reportData.summary.gross_revenue)"></p>
+            </div>
+            <div class="bg-white p-3.5 rounded-2xl border border-slate-200">
+              <p class="text-[11px] text-slate-500">Uang Masuk (Cash In)</p>
+              <p class="text-base font-bold text-emerald-600 mt-1" x-text="'Rp ' + formatNum(reportData.summary.cash_in)"></p>
+            </div>
+            <div class="bg-white p-3.5 rounded-2xl border border-slate-200">
+              <p class="text-[11px] text-slate-500">Piutang (Belum Lunas)</p>
+              <p class="text-base font-bold text-amber-600 mt-1" x-text="'Rp ' + formatNum(reportData.summary.receivables)"></p>
+            </div>
+            <div class="bg-white p-3.5 rounded-2xl border border-slate-200">
+              <p class="text-[11px] text-slate-500">Total Pengeluaran</p>
+              <p class="text-base font-bold text-rose-600 mt-1" x-text="'Rp ' + formatNum(reportData.summary.total_expenses)"></p>
+            </div>
+          </div>
+
+          <div class="bg-slate-900 text-white p-4 rounded-2xl flex justify-between items-center">
+            <div>
+              <p class="text-xs text-slate-300">Laba Bersih Kas</p>
+              <p class="text-xl font-bold text-emerald-400 mt-0.5" x-text="'Rp ' + formatNum(reportData.summary.net_profit)"></p>
+            </div>
+          </div>
+
+          <div class="bg-white p-4 rounded-2xl border border-slate-200">
+            <h3 class="text-xs font-bold text-slate-700 mb-2">Rincian Kas Masuk per Metode</h3>
+            <template x-for="(val, method) in reportData.payment_breakdown" :key="method">
+              <div class="flex justify-between text-xs py-1.5 border-b last:border-0">
+                <span class="font-medium text-slate-600" x-text="method"></span>
+                <span class="font-bold text-slate-900" x-text="'Rp ' + formatNum(val)"></span>
+              </div>
+            </template>
+          </div>
+        </div>
+      </template>
+    </main>
+
+    <!-- TAB E: KELOLA OUTLET (KHUSUS OWNER) -->
+    <main x-show="view === 'admin' && user?.role === 'OWNER'" class="p-4 space-y-4">
+      <div class="grid grid-cols-3 gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200">
+        <button @click="adminTab = 'services'" :class="adminTab === 'services' ? 'bg-sky-600 text-white' : 'text-slate-600'"
+                class="py-2 rounded-xl text-xs font-semibold">Layanan</button>
+        <button @click="adminTab = 'settings'" :class="adminTab === 'settings' ? 'bg-sky-600 text-white' : 'text-slate-600'"
+                class="py-2 rounded-xl text-xs font-semibold">Info Toko</button>
+        <button @click="adminTab = 'users'" :class="adminTab === 'users' ? 'bg-sky-600 text-white' : 'text-slate-600'"
+                class="py-2 rounded-xl text-xs font-semibold">Akun Staf</button>
+      </div>
+
+      <!-- Kelola Layanan -->
+      <div x-show="adminTab === 'services'" class="space-y-4">
+        <div class="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
+          <div class="flex justify-between items-center">
+            <h3 class="text-sm font-bold" x-text="serviceForm.service_id ? 'Edit Layanan' : 'Tambah Layanan Baru'"></h3>
+            <button x-show="serviceForm.service_id" @click="resetServiceForm" class="text-xs text-rose-600">Batal Edit</button>
+          </div>
+          <input type="text" x-model="serviceForm.name" placeholder="Nama Layanan (misal: Cuci Lipat)" class="w-full px-3 py-2 border rounded-xl text-sm" />
+          <div class="grid grid-cols-3 gap-2">
+            <select x-model="serviceForm.unit" class="px-2.5 py-2 border rounded-xl text-sm bg-white">
+              <option value="kg">per kg</option>
+              <option value="pcs">per pcs</option>
+              <option value="pasang">per pasang</option>
+              <option value="meter">per meter</option>
+            </select>
+            <input type="number" x-model="serviceForm.price" placeholder="Harga (Rp)" class="px-3 py-2 border rounded-xl text-sm" />
+            <input type="number" x-model="serviceForm.duration_hours" placeholder="Jam" class="px-3 py-2 border rounded-xl text-sm" />
+          </div>
+          <button @click="saveService" class="w-full bg-sky-600 text-white font-semibold py-2.5 rounded-xl text-sm">Simpan Layanan</button>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 divide-y">
+          <template x-for="s in services" :key="s.service_id">
+            <div class="p-3.5 flex justify-between items-center">
+              <div>
+                <p class="text-sm font-bold text-slate-800" x-text="s.name"></p>
+                <p class="text-xs text-slate-500" x-text="`Rp ${formatNum(s.price)} / ${s.unit} • Estimasi ${s.duration_hours} jam`"></p>
+              </div>
+              <button @click="editServiceItem(s)" class="text-xs font-semibold text-sky-600 px-3 py-1.5 bg-sky-50 rounded-lg">Edit</button>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <!-- Kelola Info Toko -->
+      <div x-show="adminTab === 'settings'" class="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
+        <h3 class="text-sm font-bold">Profil & Header Struk Toko</h3>
+        <div>
+          <label class="block text-xs text-slate-500 mb-1">Nama Outlet</label>
+          <input type="text" x-model="settingsForm.shop_name" class="w-full px-3 py-2 border rounded-xl text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-500 mb-1">Alamat Outlet</label>
+          <input type="text" x-model="settingsForm.shop_address" class="w-full px-3 py-2 border rounded-xl text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-500 mb-1">No. WhatsApp Outlet (awalan 62)</label>
+          <input type="text" x-model="settingsForm.shop_wa" class="w-full px-3 py-2 border rounded-xl text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-500 mb-1">Catatan Kaki Struk</label>
+          <input type="text" x-model="settingsForm.receipt_footer" class="w-full px-3 py-2 border rounded-xl text-sm" />
+        </div>
+        <button @click="saveSettings" class="w-full bg-sky-600 text-white font-semibold py-2.5 rounded-xl text-sm">Simpan Pengaturan</button>
+      </div>
+
+      <!-- Tambah Akun Kasir -->
+      <div x-show="adminTab === 'users'" class="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
+        <h3 class="text-sm font-bold">Tambah Akun Kasir / Owner</h3>
+        <input type="text" x-model="userForm.full_name" placeholder="Nama Lengkap Staf" class="w-full px-3 py-2 border rounded-xl text-sm" />
+        <input type="text" x-model="userForm.username" placeholder="Username Login" class="w-full px-3 py-2 border rounded-xl text-sm" />
+        <input type="password" x-model="userForm.password" placeholder="Password (min. 6 karakter)" class="w-full px-3 py-2 border rounded-xl text-sm" />
+        <select x-model="userForm.role" class="w-full px-3 py-2 border rounded-xl text-sm bg-white">
+          <option value="KASIR">KASIR (Input Order & Update Status)</option>
+          <option value="OWNER">OWNER (Akses Penuh & Laporan)</option>
+        </select>
+        <button @click="createStaffUser" class="w-full bg-sky-600 text-white font-semibold py-2.5 rounded-xl text-sm">Buat Akun</button>
+      </div>
+    </main>
+
+    <!-- Navigasi Bawah (Bottom Bar) -->
+    <nav class="fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 z-30 max-w-lg mx-auto">
+      <div class="flex justify-around py-2">
+        <button @click="view = 'pos'" :class="view === 'pos' ? 'text-sky-600 font-bold' : 'text-slate-400'"
+                class="flex flex-col items-center text-[11px] px-2">
+          <span class="text-base">➕</span>
+          <span>Kasir</span>
+        </button>
+        <button @click="view = 'orders'" :class="view === 'orders' ? 'text-sky-600 font-bold' : 'text-slate-400'"
+                class="flex flex-col items-center text-[11px] px-2">
+          <span class="text-base">🧺</span>
+          <span>Antrean</span>
+        </button>
+        <button @click="view = 'expenses'" :class="view === 'expenses' ? 'text-sky-600 font-bold' : 'text-slate-400'"
+                class="flex flex-col items-center text-[11px] px-2">
+          <span class="text-base">💸</span>
+          <span>Biaya</span>
+        </button>
+        <button x-show="user?.role === 'OWNER'" @click="view = 'report'; loadReport()"
+                :class="view === 'report' ? 'text-sky-600 font-bold' : 'text-slate-400'"
+                class="flex flex-col items-center text-[11px] px-2">
+          <span class="text-base">📊</span>
+          <span>Laporan</span>
+        </button>
+        <button x-show="user?.role === 'OWNER'" @click="view = 'admin'"
+                :class="view === 'admin' ? 'text-sky-600 font-bold' : 'text-slate-400'"
+                class="flex flex-col items-center text-[11px] px-2">
+          <span class="text-base">⚙️</span>
+          <span>Kelola</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- MODAL 1: EDIT STATUS, RAK & PELUNASAN ORDER               -->
+  <!-- ========================================================= -->
+  <div x-show="editModal.open" x-cloak class="fixed inset-0 bg-slate-900/50 z-50 flex items-end sm:items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3">
+      <div class="flex justify-between items-center border-b pb-2">
+        <h3 class="font-bold text-base" x-text="'Kelola ' + editModal.order?.order_id"></h3>
+        <button @click="editModal.open = false" class="text-slate-400 font-bold">✕</button>
+      </div>
+
+      <div>
+        <label class="block text-xs text-slate-500 mb-1">Status Cucian</label>
+        <select x-model="editModal.laundry_status" class="w-full px-3 py-2 border rounded-xl text-sm bg-white">
+          <option value="ANTRI">ANTRI</option>
+          <option value="CUCI">CUCI</option>
+          <option value="SETRIKA">SETRIKA</option>
+          <option value="PACKING">PACKING</option>
+          <option value="SIAP_AMBIL">SIAP AMBIL</option>
+          <option value="SELESAI">SELESAI</option>
+          <option value="BATAL">BATAL</option>
+        </select>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="block text-xs text-slate-500 mb-1">Nomor Rak</label>
+          <input type="text" x-model="editModal.rack_number" class="w-full px-3 py-2 border rounded-xl text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-500 mb-1">Metode Bayar</label>
+          <select x-model="editModal.payment_method" class="w-full px-3 py-2 border rounded-xl text-sm bg-white">
+            <option value="TUNAI">TUNAI</option>
+            <option value="QRIS">QRIS</option>
+            <option value="TRANSFER">TRANSFER</option>
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <div class="flex justify-between text-xs mb-1">
+          <span class="text-slate-500">Total Dibayar (Tagihan: Rp<span x-text="formatNum(editModal.order?.grand_total)"></span>)</span>
+          <button type="button" @click="editModal.paid_amount = editModal.order?.grand_total" class="text-sky-600 font-bold">Lunasi Penuh</button>
+        </div>
+        <input type="number" x-model="editModal.paid_amount" class="w-full px-3 py-2 border rounded-xl text-sm font-bold" />
+      </div>
+
+      <button @click="saveOrderUpdate" class="w-full bg-sky-600 text-white font-semibold py-3 rounded-xl text-sm">
+        Simpan Perubahan
+      </button>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- MODAL 2: PREVIEW STRUK 58MM, RAWBT & WHATSAPP             -->
+  <!-- ========================================================= -->
+  <div x-show="receiptModal.open" x-cloak class="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-3">
+      <div class="flex justify-between items-center">
+        <h3 class="font-bold text-sm">Struk & Nota Digital</h3>
+        <button @click="receiptModal.open = false" class="text-slate-400 font-bold">✕</button>
+      </div>
+
+      <pre id="print-area" class="bg-slate-50 border border-slate-200 p-3 rounded-xl text-[11px] font-mono leading-snug overflow-x-auto max-h-64"
+           x-text="receiptModal.text58mm"></pre>
+
+      <div class="space-y-2">
+        <button @click="sendWhatsAppReceipt(receiptModal.order)"
+                class="w-full bg-emerald-600 text-white font-semibold py-2.5 rounded-xl text-sm">
+          Kirim Nota ke WhatsApp Pelanggan
+        </button>
+        <div class="grid grid-cols-2 gap-2">
+          <button @click="printViaRawBT"
+                  class="bg-slate-900 text-white font-semibold py-2.5 rounded-xl text-xs">
+            Cetak Bluetooth (RawBT)
+          </button>
+          <button @click="window.print()"
+                  class="bg-slate-200 text-slate-800 font-semibold py-2.5 rounded-xl text-xs">
+            Print Biasa / PDF
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js'));
+    }
+  </script>
+</body>
+</html>
