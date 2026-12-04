@@ -199,6 +199,12 @@ export async function handleGatewayRequest(request, env, ctx) {
         const gasRes = await forwardGetToGAS(tenant, 'getReport', { start_date: url.searchParams.get('start_date'), end_date: url.searchParams.get('end_date') }, user.role);
         return jsonRes(gasRes, gasRes.code || 200, env);
       }
+      if (path === '/api/users') {
+        const denied = requireOwner();
+        if (denied) return denied;
+        const gasRes = await forwardGetToGAS(tenant, 'getUsers', {}, user.role);
+        return jsonRes(gasRes, gasRes.code || 200, env);
+      }
     }
 
     if (method === 'POST' || method === 'PATCH') {
@@ -235,6 +241,12 @@ export async function handleGatewayRequest(request, env, ctx) {
         if (denied) return denied;
         const gasRes = await forwardPostToGAS(tenant, 'createUser', payload, user);
         return jsonRes(gasRes, gasRes.code || 201, env);
+      }
+      if (method === 'POST' && path === '/api/users/reset-password') {
+        const denied = requireOwner();
+        if (denied) return denied;
+        const gasRes = await forwardPostToGAS(tenant, 'resetPassword', payload, user);
+        return jsonRes(gasRes, gasRes.code || 200, env);
       }
     }
     return jsonRes({ ok: false, error: 'Route tidak didukung.' }, 404, env);
