@@ -84,7 +84,6 @@ function laundryApp() {
     trackError: '',
 
     async init() {
-      // Cek parameter URL publik: ?track=toko_berkah/INV-261203-001
       const params = new URLSearchParams(window.location.search);
       const trackParam = params.get('track');
       const tenantParam = params.get('tenant');
@@ -183,18 +182,15 @@ function laundryApp() {
       this.view = 'login';
     },
 
+    // --- MUAT DATA AWAL DALAM 1 REQUEST ---
     async bootstrapData() {
       this.loading = true;
       try {
-        const [srv, cfg, ord] = await Promise.all([
-          this.apiFetch('/api/services'),
-          this.apiFetch('/api/settings'),
-          this.apiFetch('/api/orders?limit=150')
-        ]);
-        this.services = srv;
-        this.settings = cfg;
-        this.settingsForm = { ...cfg };
-        this.orders = ord;
+        const boot = await this.apiFetch('/api/bootstrap');
+        this.services = boot.services || [];
+        this.settings = boot.settings || {};
+        this.settingsForm = { ...this.settings };
+        this.orders = boot.orders || [];
 
         const firstActive = this.services.find((s) => s.is_active === true || String(s.is_active).toUpperCase() === 'TRUE');
         if (firstActive) this.pos.selectedServiceId = firstActive.service_id;
@@ -300,7 +296,6 @@ function laundryApp() {
         this.orders.unshift(createdOrder);
         this.openReceiptModal(createdOrder);
 
-        // Reset form POS
         this.pos.customer_name = '';
         this.pos.customer_wa = '';
         this.pos.customer_address = '';
@@ -406,7 +401,7 @@ function laundryApp() {
 
     // --- CETAK STRUK THERMAL 58MM (RAWBT) & NOTA WHATSAPP ---
     buildReceipt58mm(order) {
-      const W = 32; // Lebar standar kertas thermal 58mm
+      const W = 32;
       const line = '-'.repeat(W);
       const center = (str) => {
         const s = String(str || '').slice(0, W);
