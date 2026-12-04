@@ -22,6 +22,7 @@ function laundryApp() {
     settings: {},
     orders: [],
     customers: [],
+    staffUsers: [],
 
     // State POS Kasir
     pos: {
@@ -56,6 +57,15 @@ function laundryApp() {
       open: false,
       order: null,
       text58mm: ''
+    },
+
+    // Modal Ganti Sandi Staf
+    passwordModal: {
+      open: false,
+      username: '',
+      full_name: '',
+      new_password: '',
+      showPass: false
     },
 
     // State Pengeluaran
@@ -540,7 +550,7 @@ function laundryApp() {
       }
     },
 
-    // --- KELOLA MASTER DATA (OWNER) ---
+    // --- KELOLA MASTER DATA & AKUN STAF (OWNER) ---
     editServiceItem(srv) {
       this.serviceForm = { ...srv };
     },
@@ -581,7 +591,21 @@ function laundryApp() {
       }
     },
 
+    async loadStaffUsers() {
+      this.loading = true;
+      try {
+        this.staffUsers = await this.apiFetch('/api/users');
+      } catch (err) {
+        this.notify(err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+
     async createStaffUser() {
+      if (!this.userForm.full_name.trim() || !this.userForm.username.trim() || this.userForm.password.length < 6) {
+        return this.notify('Lengkapi nama, username, dan password (min. 6 karakter)', 'error');
+      }
       this.loading = true;
       try {
         await this.apiFetch('/api/users', {
@@ -589,7 +613,42 @@ function laundryApp() {
           body: JSON.stringify(this.userForm)
         });
         this.userForm = { username: '', password: '', role: 'KASIR', full_name: '' };
+        await this.loadStaffUsers();
         this.notify('Akun staf baru berhasil dibuat');
+      } catch (err) {
+        this.notify(err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    openPasswordModal(u) {
+      this.passwordModal = {
+        open: true,
+        username: u.username,
+        full_name: u.full_name || u.username,
+        new_password: '',
+        showPass: false
+      };
+    },
+
+    async submitResetPassword() {
+      if (this.passwordModal.new_password.length < 6) {
+        return this.notify('Password baru minimal 6 karakter', 'error');
+      }
+      this.loading = true;
+      try {
+        await this.apiFetch('/api/users/reset-password', {
+          method: 'POST',
+          body: JSON.stringify({
+            username: this.passwordModal.username,
+            new_password: this.passwordModal.new_password
+          })
+        });
+        const target = this.passwordModal.username;
+        this.passwordModal.open = false;
+        this.passwordModal.new_password = '';
+        this.notify(`Password untuk "${target}" berhasil diperbarui`);
       } catch (err) {
         this.notify(err.message, 'error');
       } finally {
