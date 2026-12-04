@@ -180,10 +180,9 @@ export async function handleGatewayRequest(request, env, ctx) {
   try {
     if (method === 'GET') {
       if (path === '/api/bootstrap') {
-            const gasRes = await forwardGetToGAS(tenant, 'bootstrap', {}, user.role);
-            return jsonRes(gasRes, gasRes.code || 200, env);
-          }
-          if (path === '/api/services') return getWithCache(tenant, 'getServices', 'services', user.role, env, ctx);
+        const gasRes = await forwardGetToGAS(tenant, 'bootstrap', {}, user.role);
+        return jsonRes(gasRes, gasRes.code || 200, env);
+      }
       if (path === '/api/services') return getWithCache(tenant, 'getServices', 'services', user.role, env, ctx);
       if (path === '/api/settings') return getWithCache(tenant, 'getSettings', 'settings', user.role, env, ctx);
       if (path === '/api/orders') {
