@@ -1,4 +1,4 @@
-const DEFAULT_API_URL = 'https://laundry-gateway.edysuhardi88.workers.dev';
+const DEFAULT_API_URL = window.location.origin;
 
 function laundryApp() {
   return {
