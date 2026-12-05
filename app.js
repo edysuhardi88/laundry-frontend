@@ -244,6 +244,14 @@ function laundryApp() {
       this.customers = [];
     },
 
+    onPaymentMethodChange() {
+      if (this.pos.payment_method === 'BELUM_BAYAR') {
+        this.pos.paid_amount = 0;
+      } else if (Number(this.pos.paid_amount) === 0 && this.posGrandTotal > 0) {
+        this.pos.paid_amount = this.posGrandTotal;
+      }
+    },
+
     addToCart() {
       const srv = this.services.find((s) => s.service_id === this.pos.selectedServiceId);
       const qty = parseFloat(this.pos.qty);
@@ -266,12 +274,12 @@ function laundryApp() {
         });
       }
       this.pos.qty = 1;
-      this.pos.paid_amount = this.posGrandTotal;
+      this.pos.paid_amount = this.pos.payment_method === 'BELUM_BAYAR' ? 0 : this.posGrandTotal;
     },
 
     removeFromCart(idx) {
       this.pos.cart.splice(idx, 1);
-      this.pos.paid_amount = this.posGrandTotal;
+      this.pos.paid_amount = this.pos.payment_method === 'BELUM_BAYAR' ? 0 : this.posGrandTotal;
     },
 
     get posSubtotal() {
@@ -294,6 +302,9 @@ function laundryApp() {
         return this.notify('Nama dan nomor WhatsApp pelanggan wajib diisi', 'error');
       }
 
+      const finalPaid = this.pos.payment_method === 'BELUM_BAYAR' ? 0 : (Number(this.pos.paid_amount) || 0);
+      const finalMethod = finalPaid === 0 ? 'BELUM_BAYAR' : this.pos.payment_method;
+
       this.loading = true;
       try {
         const createdOrder = await this.apiFetch('/api/orders', {
@@ -304,8 +315,8 @@ function laundryApp() {
             customer_address: this.pos.customer_address,
             items: this.pos.cart.map((c) => ({ service_id: c.service_id, qty: c.qty })),
             discount: Number(this.pos.discount) || 0,
-            paid_amount: Number(this.pos.paid_amount) || 0,
-            payment_method: this.pos.payment_method,
+            paid_amount: finalPaid,
+            payment_method: finalMethod,
             rack_number: this.pos.rack_number,
             notes: this.pos.notes
           })
@@ -320,6 +331,7 @@ function laundryApp() {
         this.pos.cart = [];
         this.pos.discount = 0;
         this.pos.paid_amount = 0;
+        this.pos.payment_method = 'TUNAI';
         this.pos.rack_number = '';
         this.pos.notes = '';
         this.notify(`Nota ${createdOrder.order_id} berhasil dibuat!`);
@@ -418,16 +430,49 @@ function laundryApp() {
     },
 
     // --- CETAK STRUK THERMAL 58MM (RAWBT) & NOTA WHATSAPP ---
+    // --- CETAK STRUK THERMAL 58MM (RAWBT) & NOTA WHATSAPP ---
     buildReceipt58mm(order) {
       const W = 32;
       const line = '-'.repeat(W);
-      const center = (str) => {
-        const s = String(str || '').slice(0, W);
-        const pad = Math.max(0, Math.floor((W - s.length) / 2));
-        return ' '.repeat(pad) + s;
+
+      const wrapLines = (str) => {
+        const text = String(str || '').trim();
+        if (!text) return [];
+        const result = [];
+        const words = text.split(/\s+/);
+        let current = '';
+
+        for (const word of words) {
+          if (word.length > W) {
+            if (current) {
+              result.push(current);
+              current = '';
+            }
+            for (let i = 0; i < word.length; i += W) {
+              result.push(word.slice(i, i + W));
+            }
+          } else if (!current) {
+            current = word;
+          } else if (current.length + 1 + word.length <= W) {
+            current += ' ' + word;
+          } else {
+            result.push(current);
+            current = word;
+          }
+        }
+        if (current) result.push(current);
+        return result;
       };
+
+      const center = (str) => {
+        return wrapLines(str).map((s) => {
+          const pad = Math.max(0, Math.floor((W - s.length) / 2));
+          return ' '.repeat(pad) + s;
+        }).join('\n');
+      };
+
       const row = (left, right) => {
-        const r = String(right || '');
+        const r = String(right || '').slice(0, W - 2);
         const maxL = Math.max(1, W - r.length - 1);
         const l = String(left || '').slice(0, maxL);
         return l + ' '.repeat(Math.max(1, W - l.length - r.length)) + r;
@@ -435,23 +480,26 @@ function laundryApp() {
 
       const items = order.items || [];
       const itemLines = items.map((it) => {
-        const line1 = `${it.name}`;
-        const line2 = row(`  ${it.qty} ${it.unit} x ${this.formatNum(it.price)}`, this.formatNum(it.total));
-        return `${line1}\n${line2}`;
+        const nameLines = wrapLines(it.name).join('\n');
+        const qtyPrice = ` ${it.qty} ${it.unit} x ${this.formatNum(it.price)}`;
+        const subTotal = this.formatNum(it.total);
+        return `${nameLines}\n${row(qtyPrice, subTotal)}`;
       }).join('\n');
 
-      const sisa = Math.max(0, Number(order.grand_total) - Number(order.paid_amount));
-      const tglMasuk = this.formatDate(order.created_at);
-      const tglSelesai = this.formatDate(order.est_done_at);
+      const paid = Number(order.paid_amount) || 0;
+      const grand = Number(order.grand_total) || 0;
+      const sisa = Math.max(0, grand - paid);
+      const isUnpaid = paid === 0 || order.payment_method === 'BELUM_BAYAR';
+      const trackLink = `${window.location.host}/?track=${this.tenantId}/${order.order_id}`;
 
       return [
         center((this.settings.shop_name || 'LAUNDRY').toUpperCase()),
-        center(this.settings.shop_address || ''),
-        center(`WA: ${this.settings.shop_wa || '-'}`),
+        this.settings.shop_address ? center(this.settings.shop_address) : null,
+        this.settings.shop_wa ? center(`WA: ${this.settings.shop_wa}`) : null,
         line,
         row('Nota:', order.order_id),
-        row('Tgl :', tglMasuk),
-        row('Est :', tglSelesai),
+        row('Tgl :', this.formatDate(order.created_at)),
+        row('Est :', this.formatDate(order.est_done_at)),
         row('Plg :', order.customer_name),
         order.rack_number ? row('Rak :', order.rack_number) : null,
         line,
@@ -459,16 +507,18 @@ function laundryApp() {
         line,
         row('Subtotal', `Rp${this.formatNum(order.subtotal)}`),
         Number(order.discount) > 0 ? row('Diskon', `-Rp${this.formatNum(order.discount)}`) : null,
-        row('TOTAL', `Rp${this.formatNum(order.grand_total)}`),
-        row(`Bayar (${order.payment_method})`, `Rp${this.formatNum(order.paid_amount)}`),
+        row('TOTAL', `Rp${this.formatNum(grand)}`),
+        isUnpaid
+          ? row('Bayar', 'BELUM BAYAR')
+          : row(`Bayar (${order.payment_method})`, `Rp${this.formatNum(paid)}`),
         sisa > 0 ? row('SISA TAGIHAN', `Rp${this.formatNum(sisa)}`) : row('STATUS', 'LUNAS'),
         line,
-        order.notes ? `Catatan: ${order.notes}\n${line}` : null,
+        order.notes ? `${wrapLines('Catatan: ' + order.notes).join('\n')}\n${line}` : null,
         center('Cek status cucian online:'),
-        center(`${window.location.host}/?track=${this.tenantId}/${order.order_id}`),
+        center(trackLink),
         '',
         center(this.settings.receipt_footer || 'Terima kasih!'),
-        '\n\n\n'
+        '\n\n'
       ].filter(Boolean).join('\n');
     },
 
@@ -481,12 +531,25 @@ function laundryApp() {
     },
 
     printViaRawBT() {
-      const text = this.receiptModal.text58mm;
-      const bytes = new TextEncoder().encode(text);
+      const isAndroid = /Android/i.test(navigator.userAgent);
+      if (!isAndroid) {
+        return this.notify('Cetak Bluetooth RawBT hanya berjalan di HP/Tablet Android. Gunakan Print Biasa di perangkat ini.', 'error');
+      }
+
+      // Tambahkan perintah ESC/POS Initialize (\x1B\x40) agar printer 58mm mencetak 32 karakter standar
+      const rawText = '\x1B\x40' + this.receiptModal.text58mm;
+      const bytes = new TextEncoder().encode(rawText);
       let binary = '';
       bytes.forEach((b) => { binary += String.fromCharCode(b); });
       const base64 = btoa(binary);
-      window.location.href = `rawbt:base64,${base64}`;
+
+      const link = document.createElement('a');
+      link.href = `rawbt:base64,${base64}`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      this.notify('Mengirim struk ke aplikasi RawBT...');
     },
 
     sendWhatsAppReceipt(order) {
