@@ -286,7 +286,8 @@
         <div class="grid grid-cols-2 gap-2.5">
           <div class="min-w-0">
             <label class="block text-[11px] text-slate-500 mb-1">Diskon (Rp)</label>
-            <input type="number" min="0" x-model="pos.discount" @input="pos.paid_amount = posGrandTotal"
+            <input type="number" min="0" x-model="pos.discount"
+                   @input="pos.paid_amount = pos.payment_method === 'BELUM_BAYAR' ? 0 : posGrandTotal"
                    class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-[#6D28D9]" />
           </div>
           <div class="min-w-0">
@@ -299,16 +300,19 @@
         <div class="grid grid-cols-2 gap-2.5">
           <div class="min-w-0">
             <label class="block text-[11px] text-slate-500 mb-1">Metode Bayar</label>
-            <select x-model="pos.payment_method" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:border-[#6D28D9]">
+            <select x-model="pos.payment_method" @change="onPaymentMethodChange()"
+                    class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:border-[#6D28D9]">
               <option value="TUNAI">Tunai (Cash)</option>
               <option value="QRIS">QRIS</option>
               <option value="TRANSFER">Transfer Bank</option>
+              <option value="BELUM_BAYAR">Belum Bayar (Nanti)</option>
             </select>
           </div>
           <div class="min-w-0">
             <label class="block text-[11px] text-slate-500 mb-1">Dibayar (0 = Nanti)</label>
             <input type="number" min="0" x-model="pos.paid_amount"
-                   class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-bold text-[#0D9488] focus:outline-none focus:border-[#6D28D9]" />
+                   :disabled="pos.payment_method === 'BELUM_BAYAR'"
+                   class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-bold text-[#0D9488] disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:border-[#6D28D9]" />
           </div>
         </div>
 
@@ -727,10 +731,13 @@
         </div>
         <div>
           <label class="block text-xs text-slate-500 mb-1">Metode Bayar</label>
-          <select x-model="editModal.payment_method" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:border-[#6D28D9]">
+          <select x-model="editModal.payment_method"
+                  @change="if (editModal.payment_method === 'BELUM_BAYAR') editModal.paid_amount = 0"
+                  class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:border-[#6D28D9]">
             <option value="TUNAI">TUNAI</option>
             <option value="QRIS">QRIS</option>
             <option value="TRANSFER">TRANSFER</option>
+            <option value="BELUM_BAYAR">BELUM BAYAR</option>
           </select>
         </div>
       </div>
@@ -738,7 +745,9 @@
       <div>
         <div class="flex justify-between text-xs mb-1">
           <span class="text-slate-500">Dibayar (Tagihan: Rp<span x-text="formatNum(editModal.order?.grand_total)"></span>)</span>
-          <button type="button" @click="editModal.paid_amount = editModal.order?.grand_total" class="text-[#0D9488] font-bold">Lunasi Penuh</button>
+          <button type="button"
+                  @click="editModal.paid_amount = editModal.order?.grand_total; if (editModal.payment_method === 'BELUM_BAYAR') editModal.payment_method = 'TUNAI'"
+                  class="text-[#0D9488] font-bold">Lunasi Penuh</button>
         </div>
         <input type="number" x-model="editModal.paid_amount" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-bold focus:outline-none focus:border-[#6D28D9]" />
       </div>
@@ -759,7 +768,7 @@
         <button @click="receiptModal.open = false" class="text-slate-400 font-bold">✕</button>
       </div>
 
-      <pre id="print-area" class="bg-[#F8FAFC] border border-slate-200 p-3 rounded-xl text-[11px] font-mono leading-snug overflow-x-auto max-h-64"
+      <pre id="print-area" class="bg-[#F8FAFC] border border-slate-200 p-2.5 rounded-xl text-[10px] sm:text-[11px] font-mono leading-snug w-fit max-w-full mx-auto overflow-x-auto max-h-64"
            x-text="receiptModal.text58mm"></pre>
 
       <div class="space-y-2">
