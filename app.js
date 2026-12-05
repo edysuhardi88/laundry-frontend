@@ -68,6 +68,14 @@ function laundryApp() {
       showPass: false
     },
 
+    // Modal Konfirmasi Hapus Akun Staf
+    deleteUserModal: {
+      open: false,
+      username: '',
+      full_name: '',
+      role: ''
+    },
+
     // State Pengeluaran
     expenseForm: {
       category: 'Bahan Baku (Detergen/Parfum)',
@@ -649,6 +657,38 @@ function laundryApp() {
         this.passwordModal.open = false;
         this.passwordModal.new_password = '';
         this.notify(`Password untuk "${target}" berhasil diperbarui`);
+      } catch (err) {
+        this.notify(err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    openDeleteUserModal(u) {
+      if (this.user && String(u.username).toLowerCase() === String(this.user.username).toLowerCase()) {
+        return this.notify('Akun yang sedang dipakai login tidak dapat dihapus', 'error');
+      }
+      this.deleteUserModal = {
+        open: true,
+        username: u.username,
+        full_name: u.full_name || u.username,
+        role: u.role || 'KASIR'
+      };
+    },
+
+    async submitDeleteUser() {
+      this.loading = true;
+      try {
+        const target = this.deleteUserModal.username;
+        await this.apiFetch('/api/users/delete', {
+          method: 'POST',
+          body: JSON.stringify({ username: target })
+        });
+        this.staffUsers = this.staffUsers.filter(
+          (u) => String(u.username).toLowerCase() !== String(target).toLowerCase()
+        );
+        this.deleteUserModal.open = false;
+        this.notify(`Akun "${target}" berhasil dihapus`);
       } catch (err) {
         this.notify(err.message, 'error');
       } finally {
