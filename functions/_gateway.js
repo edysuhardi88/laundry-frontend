@@ -248,6 +248,12 @@ export async function handleGatewayRequest(request, env, ctx) {
         const gasRes = await forwardPostToGAS(tenant, 'resetPassword', payload, user);
         return jsonRes(gasRes, gasRes.code || 200, env);
       }
+      if (method === 'POST' && path === '/api/users/delete') {
+        const denied = requireOwner();
+        if (denied) return denied;
+        const gasRes = await forwardPostToGAS(tenant, 'deleteUser', payload, user);
+        return jsonRes(gasRes, gasRes.code || 200, env);
+      }
     }
     return jsonRes({ ok: false, error: 'Route tidak didukung.' }, 404, env);
   } catch (err) {
