@@ -111,7 +111,7 @@
         </div>
         <div>
           <label class="block text-[11px] font-semibold text-slate-500 mb-1">Nomor Nota</label>
-          <input type="text" x-model="trackForm.orderId" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm uppercase focus:outline-none focus:border-[#6D28D9]" placeholder="INV-261203-001" />
+          <input type="text" x-model="trackForm.orderId" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm uppercase focus:outline-none focus:border-[#6D28D9]" placeholder="INV-261206-001" />
         </div>
       </div>
       <button @click="fetchPublicTracking" class="w-full bg-[#6D28D9] hover:bg-[#5B21B6] text-white font-semibold py-2.5 rounded-xl text-sm transition">
@@ -132,6 +132,12 @@
           <span class="px-2.5 py-1 rounded-full text-xs font-bold"
                 :class="trackResult.payment_status === 'LUNAS' ? 'bg-teal-50 text-[#0D9488]' : 'bg-amber-50 text-amber-700'"
                 x-text="trackResult.payment_status"></span>
+        </div>
+
+        <!-- Foto Cucian Pelanggan -->
+        <div x-show="trackResult.photo_data" class="space-y-1.5">
+          <p class="text-xs font-semibold text-slate-600">Foto Cucian Masuk:</p>
+          <img :src="trackResult.photo_data" alt="Foto Cucian" class="w-full max-h-56 object-cover rounded-xl border border-slate-200" />
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -197,7 +203,6 @@
     <!-- SIDEBAR KIRI (KHUSUS LAYAR LAPTOP & CHROMEBOOK) -->
     <aside class="hidden lg:flex lg:flex-col lg:justify-between lg:w-64 lg:fixed lg:inset-y-0 lg:left-0 bg-white border-r border-slate-200 z-30">
       <div>
-        <!-- Brand Header Sidebar -->
         <div class="bg-[#5B21B6] text-white px-5 py-4 flex items-center gap-3">
           <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-[#6D28D9] to-[#A78BFA] border border-white/25 flex items-center justify-center shrink-0">
             <svg class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -211,7 +216,6 @@
           </div>
         </div>
 
-        <!-- Menu Navigasi Desktop -->
         <nav class="p-3 space-y-1">
           <button @click="view = 'pos'"
                   :class="view === 'pos' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-600 hover:bg-slate-50 font-medium'"
@@ -250,7 +254,6 @@
         </nav>
       </div>
 
-      <!-- Profil Pengguna & Tombol Keluar Sidebar -->
       <div class="p-3 border-t border-slate-100 space-y-2">
         <div class="bg-[#F8FAFC] border border-slate-200/80 rounded-xl px-3 py-2.5">
           <p class="text-xs font-bold text-slate-800 truncate" x-text="user?.full_name"></p>
@@ -264,7 +267,7 @@
       </div>
     </aside>
 
-    <!-- HEADER ATAS MOBILE (DISEMBUNYIKAN DI LAYAR LAPTOP/CHROMEBOOK) -->
+    <!-- HEADER ATAS MOBILE -->
     <header class="lg:hidden bg-[#5B21B6] text-white px-4 py-3.5 sticky top-0 z-20 shadow-sm flex items-center justify-between gap-2">
       <div class="flex items-center gap-2.5 min-w-0">
         <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-[#6D28D9] to-[#A78BFA] border border-white/25 flex items-center justify-center shrink-0">
@@ -285,7 +288,7 @@
       </button>
     </header>
 
-    <!-- KONTEN UTAMA (MENGIKUTI LEBAR LAYAR LAPTOP & CHROMEBOOK) -->
+    <!-- KONTEN UTAMA -->
     <div class="lg:pl-64">
       <div class="max-w-7xl mx-auto">
 
@@ -296,12 +299,12 @@
           <div class="hidden lg:flex lg:items-center lg:justify-between mb-5">
             <div>
               <h2 class="text-lg font-bold text-slate-900">Kasir & Input Transaksi</h2>
-              <p class="text-xs text-slate-500">Catat pesanan cucian baru, cetak struk thermal, atau kirim nota WhatsApp</p>
+              <p class="text-xs text-slate-500">Catat pesanan cucian baru, ambil foto cucian, cetak struk, atau kirim nota WhatsApp</p>
             </div>
           </div>
 
           <div class="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start">
-            <!-- Kolom Kiri (Data Pelanggan & Pilih Layanan) -->
+            <!-- Kolom Kiri -->
             <div class="space-y-4 lg:col-span-7">
               <!-- 1. Data Pelanggan -->
               <div class="bg-white p-4 lg:p-5 rounded-2xl shadow-sm border border-slate-200/80 space-y-3">
@@ -319,7 +322,6 @@
                   </div>
                 </div>
 
-                <!-- Auto-complete Pelanggan Lama -->
                 <div x-show="customers.length > 0" class="bg-[#EDE9FE]/70 border border-[#DDD6FE] rounded-xl p-2 space-y-1">
                   <p class="text-[10px] font-semibold text-[#5B21B6] px-1">Pelanggan Terdaftar:</p>
                   <template x-for="c in customers" :key="c.customer_id">
@@ -332,9 +334,9 @@
                 </div>
               </div>
 
-              <!-- 2. Pilih Layanan -->
+              <!-- 2. Pilih Layanan & Foto Cucian -->
               <div class="bg-white p-4 lg:p-5 rounded-2xl shadow-sm border border-slate-200/80 space-y-3">
-                <h2 class="text-sm font-bold text-slate-800">2. Pilih Layanan Cucian</h2>
+                <h2 class="text-sm font-bold text-slate-800">2. Pilih Layanan & Foto Cucian</h2>
                 <div class="flex items-center gap-2 w-full">
                   <select x-model="pos.selectedServiceId"
                           class="flex-1 min-w-0 px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white truncate focus:outline-none focus:border-[#6D28D9]">
@@ -352,7 +354,7 @@
                 </div>
 
                 <!-- Daftar Keranjang -->
-                <div x-show="pos.cart.length === 0" class="hidden lg:block text-center py-8 text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">
+                <div x-show="pos.cart.length === 0" class="hidden lg:block text-center py-6 text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">
                   Belum ada layanan yang ditambahkan ke keranjang.
                 </div>
 
@@ -370,10 +372,37 @@
                     </div>
                   </template>
                 </div>
+
+                <!-- Lampirkan Foto Cucian -->
+                <div class="pt-2 border-t border-slate-100 space-y-2">
+                  <div class="flex items-center justify-between">
+                    <label class="text-xs font-semibold text-slate-600">Foto Kondisi / Jumlah Cucian (Opsional)</label>
+                    <span class="text-[10px] text-slate-400">Otomatis dikompresi</span>
+                  </div>
+
+                  <div x-show="!pos.photo_data" class="grid grid-cols-2 gap-2">
+                    <label class="cursor-pointer flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-[#C4B5FD] bg-[#EDE9FE]/60 hover:bg-[#EDE9FE] text-[#5B21B6] text-xs font-semibold transition">
+                      <span>📷 Ambil Foto Kamera</span>
+                      <input type="file" accept="image/*" capture="environment" @change="handlePhotoSelect($event)" class="hidden" />
+                    </label>
+                    <label class="cursor-pointer flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition">
+                      <span>🖼️ Pilih dari Galeri</span>
+                      <input type="file" accept="image/*" @change="handlePhotoSelect($event)" class="hidden" />
+                    </label>
+                  </div>
+
+                  <div x-show="pos.photo_data" class="relative inline-block w-full">
+                    <img :src="pos.photo_data" alt="Preview Foto Cucian" class="w-full max-h-48 object-cover rounded-xl border border-slate-200" />
+                    <button type="button" @click="removePosPhoto()"
+                            class="absolute top-2 right-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-2.5 py-1 rounded-lg shadow">
+                      ✕ Hapus Foto
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
 
-            <!-- Kolom Kanan (Pembayaran & Ringkasan Checkout - Sticky di Laptop) -->
+            <!-- Kolom Kanan (Pembayaran & Ringkasan Checkout) -->
             <div class="lg:col-span-5 lg:sticky lg:top-6">
               <div class="bg-white p-4 lg:p-5 rounded-2xl shadow-sm border border-slate-200/80 space-y-3.5">
                 <h2 class="text-sm font-bold text-slate-800">3. Pembayaran & Lokasi Rak</h2>
@@ -444,7 +473,7 @@
           <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div class="hidden lg:block">
               <h2 class="text-lg font-bold text-slate-900">Antrean & Status Cucian</h2>
-              <p class="text-xs text-slate-500">Pantau progres pengerjaan, lokasi rak, dan pelunasan pelanggan</p>
+              <p class="text-xs text-slate-500">Pantau progres pengerjaan, foto cucian, lokasi rak, dan pelunasan pelanggan</p>
             </div>
 
             <div class="flex gap-2 lg:w-96">
@@ -464,17 +493,21 @@
             </template>
           </div>
 
-          <!-- Daftar Kartu Order (1 Kolom di HP, 2 Kolom di Tablet/Chromebook Kecil, 3 Kolom di Laptop) -->
+          <!-- Daftar Kartu Order -->
           <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 lg:gap-4">
             <template x-for="ord in filteredOrders" :key="ord.order_id">
               <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200/80 flex flex-col justify-between space-y-3">
                 <div class="space-y-2.5">
                   <div class="flex justify-between items-start gap-2">
                     <div class="min-w-0">
-                      <div class="flex items-center gap-2 flex-wrap">
+                      <div class="flex items-center gap-1.5 flex-wrap">
                         <span class="font-bold text-sm text-slate-900" x-text="ord.order_id"></span>
                         <span x-show="ord.rack_number" class="px-2 py-0.5 bg-[#EDE9FE] text-[#5B21B6] rounded text-[11px] font-bold"
                               x-text="'Rak ' + ord.rack_number"></span>
+                        <button x-show="ord.photo_data" @click="openPhotoModal(ord)"
+                                class="px-2 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-[11px] font-semibold transition">
+                          📷 Foto
+                        </button>
                       </div>
                       <p class="text-sm font-semibold text-slate-700 mt-0.5 truncate" x-text="ord.customer_name"></p>
                       <p class="text-[11px] text-slate-400" x-text="formatDate(ord.created_at)"></p>
@@ -493,7 +526,6 @@
                      x-text="(ord.items || []).map(i => `${i.name} (${i.qty} ${i.unit})`).join(', ')"></p>
                 </div>
 
-                <!-- Tombol Aksi Cepat -->
                 <div class="grid grid-cols-4 gap-1.5 pt-1">
                   <button x-show="nextStatusLabel(ord.laundry_status)" @click="quickAdvanceStatus(ord)"
                           class="col-span-2 text-white text-xs font-semibold py-2 rounded-xl transition"
@@ -574,7 +606,6 @@
 
           <template x-if="reportData">
             <div class="space-y-4">
-              <!-- Ringkasan Angka Utama (2 Kolom di HP, 4 Kolom di Laptop) -->
               <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 lg:gap-4">
                 <div class="bg-white p-3.5 lg:p-4 rounded-2xl border border-slate-200/80">
                   <p class="text-[11px] text-slate-500">Omzet Kotor (<span x-text="reportData.summary.total_orders"></span> nota)</p>
@@ -594,7 +625,6 @@
                 </div>
               </div>
 
-              <!-- Laba Bersih Kas -->
               <div class="bg-[#EDE9FE]/70 border border-[#DDD6FE] p-4 lg:px-6 rounded-2xl flex justify-between items-center">
                 <div>
                   <p class="text-xs font-semibold text-[#5B21B6]">Laba Bersih Kas</p>
@@ -605,7 +635,6 @@
                 </span>
               </div>
 
-              <!-- Rincian Metode Bayar & Daftar Pengeluaran (2 Kolom di Laptop) -->
               <div class="space-y-3 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start">
                 <div class="space-y-3 lg:col-span-5">
                   <div class="bg-white p-4 lg:p-5 rounded-2xl border border-slate-200/80">
@@ -675,7 +704,7 @@
                     class="py-2 rounded-xl text-xs transition">Akun Staf</button>
           </div>
 
-          <!-- Kelola Layanan (2 Kolom di Laptop) -->
+          <!-- Kelola Layanan -->
           <div x-show="adminTab === 'services'" class="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start">
             <div class="bg-white p-4 lg:p-5 rounded-2xl border border-slate-200/80 space-y-3 lg:col-span-5">
               <div class="flex justify-between items-center">
@@ -731,7 +760,7 @@
             <button @click="saveSettings" class="w-full bg-[#6D28D9] hover:bg-[#5B21B6] text-white font-semibold py-2.5 rounded-xl text-sm transition">Simpan Pengaturan</button>
           </div>
 
-          <!-- Kelola Akun Staf (2 Kolom di Laptop) -->
+          <!-- Kelola Akun Staf -->
           <div x-show="adminTab === 'users'" class="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start">
             <div class="bg-white p-4 lg:p-5 rounded-2xl border border-slate-200/80 space-y-3 lg:col-span-7">
               <div class="flex justify-between items-center">
@@ -788,7 +817,7 @@
       </div>
     </div>
 
-    <!-- NAVIGASI BAWAH MOBILE (DISEMBUNYIKAN DI LAYAR LAPTOP/CHROMEBOOK) -->
+    <!-- NAVIGASI BAWAH MOBILE -->
     <nav class="lg:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 z-30 max-w-lg mx-auto">
       <div class="flex justify-around py-1.5 px-1">
         <button @click="view = 'pos'"
@@ -915,7 +944,24 @@
   </div>
 
   <!-- ========================================================= -->
-  <!-- MODAL 3: GANTI SANDI AKUN STAF                            -->
+  <!-- MODAL 3: PREVIEW FOTO CUCIAN                              -->
+  <!-- ========================================================= -->
+  <div x-show="photoModal.open" x-cloak class="fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center p-4"
+       @click.self="photoModal.open = false">
+    <div class="bg-white w-full max-w-md rounded-3xl p-4 space-y-3">
+      <div class="flex justify-between items-center">
+        <div>
+          <h3 class="font-bold text-sm text-slate-900" x-text="'Foto Cucian ' + photoModal.order_id"></h3>
+          <p class="text-xs text-slate-500" x-text="photoModal.customer_name"></p>
+        </div>
+        <button @click="photoModal.open = false" class="text-slate-400 font-bold px-2 py-1">✕</button>
+      </div>
+      <img :src="photoModal.photo_data" alt="Foto Cucian" class="w-full max-h-[70vh] object-contain rounded-2xl bg-slate-50 border border-slate-200" />
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- MODAL 4: GANTI SANDI AKUN STAF                            -->
   <!-- ========================================================= -->
   <div x-show="passwordModal.open" x-cloak class="fixed inset-0 bg-slate-900/50 z-50 flex items-end sm:items-center justify-center p-4">
     <div class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-3">
@@ -945,7 +991,7 @@
   </div>
 
   <!-- ========================================================= -->
-  <!-- MODAL 4: KONFIRMASI HAPUS AKUN STAF                       -->
+  <!-- MODAL 5: KONFIRMASI HAPUS AKUN STAF                       -->
   <!-- ========================================================= -->
   <div x-show="deleteUserModal.open" x-cloak class="fixed inset-0 bg-slate-900/50 z-50 flex items-end sm:items-center justify-center p-4">
     <div class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-3">
