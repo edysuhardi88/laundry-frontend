@@ -118,8 +118,61 @@ function laundryApp() {
     trackResult: null,
     trackError: '',
 
+    // State Portal Rahasia Super Admin
+    superToken: localStorage.getItem('lndry_super_token') || '',
+    superSecretInput: '',
+    showSuperKey: false,
+    superTab: 'tenants', // tenants | users
+    superSearch: '',
+    superTenantFilter: 'ALL',
+    superTenants: [],
+    superUsers: [],
+    newTenantForm: {
+      tenant_id: '',
+      shop_name: '',
+      shop_wa: '',
+      shop_address: '',
+      owner_name: '',
+      owner_username: '',
+      owner_password: '',
+      valid_days: 30
+    },
+    editTenantModal: {
+      open: false,
+      tenant_id: '',
+      shop_name: '',
+      status: 'active',
+      expired_at: ''
+    },
+    superUserModal: {
+      open: false,
+      mode: 'create', // create | reset
+      user_id: '',
+      tenant_id: '',
+      full_name: '',
+      username: '',
+      role: 'OWNER',
+      new_password: ''
+    },
+
     async init() {
       const params = new URLSearchParams(window.location.search);
+      // Pintasan keyboard rahasia (Ctrl + Shift + L) di halaman login
+      window.addEventListener('keydown', (e) => {
+        if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'l') {
+          e.preventDefault();
+          this.view = 'superadmin';
+          if (this.superToken) this.loadSuperOverview();
+        }
+      });
+
+      if (params.get('portal') === 'superadmin' || window.location.hash === '#superadmin') {
+        this.view = 'superadmin';
+        if (this.superToken) {
+          await this.loadSuperOverview();
+        }
+        return;
+      }
       const trackParam = params.get('track');
       const tenantParam = params.get('tenant');
 
@@ -1434,6 +1487,301 @@ function laundryApp() {
         this.trackResult = json.data;
       } catch (err) {
         this.trackError = err.message;
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    // --- PORTAL RAHASIA SUPER ADMIN ---
+    async superFetch(path, options = {}) {
+      const headers = {
+        'Content-Type': 'application/json',
+        ...(options.headers || {})
+      };
+      if (this.superToken) {
+        headers['Authorization'] = `Bearer ${this.superToken}`;
+      }
+
+      const res = await fetch(`${this.apiUrl}${path}`, { ...options, headers });
+      const data = await res.json();
+
+      if (res.status === 401 && path !== '/api/super/login') {
+        this.logoutSuperAdmin();
+        throw new Error('Sesi Super Admin berakhir, masukkan kunci rahasia kembali.');
+      }
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || `Terjadi kesalahan (${res.status})`);
+      }
+      return data.data;
+    },
+
+    async handleSuperLogin() {
+      if (!this.superSecretInput.trim()) {
+        return this.notify('Masukkan kunci rahasia Super Admin', 'error');
+      }
+      this.loading = true;
+      try {
+        const res = await this.superFetch('/api/super/login', {
+          method: 'POST',
+          body: JSON.stringify({ secret_key: this.superSecretInput })
+        });
+        this.superToken = res.token;
+        localStorage.setItem('lndry_super_token', res.token);
+        this.superSecretInput = '';
+        await this.loadSuperOverview();
+        this.notify('Otorisasi Super Admin berhasil');
+      } catch (err) {
+        this.notify(err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    logoutSuperAdmin() {
+      this.superToken = '';
+      this.superTenants = [];
+      this.superUsers = [];
+      localStorage.removeItem('lndry_super_token');
+    },
+
+    async loadSuperOverview() {
+      this.loading = true;
+      try {
+        const data = await this.superFetch('/api/super/overview');
+        this.superTenants = data.tenants || [];
+        this.superUsers = data.users || [];
+      } catch (err) {
+        this.notify(err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    isTenantExpired(expiredAt) {
+      if (!expiredAt) return false;
+      const expStr = expiredAt.includes('T') ? expiredAt : `${expiredAt}T23:59:59Z`;
+      return Date.now() > new Date(expStr).getTime();
+    },
+
+    get superStats() {
+      const totalOutlets = this.superTenants.length;
+      const expiredOutlets = this.superTenants.filter((t) => t.status !== 'active' || this.isTenantExpired(t.expired_at)).length;
+      const activeOutlets = totalOutlets - expiredOutlets;
+      const totalUsers = this.superUsers.length;
+      const totalOrders = this.superTenants.reduce((sum, t) => sum + (Number(t.order_count) || 0), 0);
+      return { totalOutlets, activeOutlets, expiredOutlets, totalUsers, totalOrders };
+    },
+
+    get filteredSuperTenants() {
+      const q = this.superSearch.trim().toLowerCase();
+      if (!q) return this.superTenants;
+      return this.superTenants.filter((t) =>
+        String(t.tenant_id).toLowerCase().includes(q) ||
+        String(t.shop_name).toLowerCase().includes(q) ||
+        String(t.shop_wa || '').includes(q)
+      );
+    },
+
+    get filteredSuperUsers() {
+      const q = this.superSearch.trim().toLowerCase();
+      return this.superUsers.filter((u) => {
+        if (this.superTenantFilter !== 'ALL' && u.tenant_id !== this.superTenantFilter) return false;
+        if (!q) return true;
+        return (
+          String(u.full_name).toLowerCase().includes(q) ||
+          String(u.username).toLowerCase().includes(q) ||
+          String(u.tenant_id).toLowerCase().includes(q) ||
+          String(u.shop_name).toLowerCase().includes(q)
+        );
+      });
+    },
+
+    async createSuperTenant() {
+      const f = this.newTenantForm;
+      if (!f.tenant_id.trim() || !f.shop_name.trim() || !f.owner_name.trim() || !f.owner_username.trim() || f.owner_password.length < 6) {
+        return this.notify('Lengkapi kode outlet, nama usaha, data owner, dan sandi minimal 6 karakter', 'error');
+      }
+      this.loading = true;
+      try {
+        await this.superFetch('/api/super/tenants', {
+          method: 'POST',
+          body: JSON.stringify(f)
+        });
+        this.newTenantForm = {
+          tenant_id: '',
+          shop_name: '',
+          shop_wa: '',
+          shop_address: '',
+          owner_name: '',
+          owner_username: '',
+          owner_password: '',
+          valid_days: 30
+        };
+        await this.loadSuperOverview();
+        this.notify('Outlet & akun Owner baru berhasil dibuat');
+      } catch (err) {
+        this.notify(err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    openEditTenantModal(t) {
+      this.editTenantModal = {
+        open: true,
+        tenant_id: t.tenant_id,
+        shop_name: t.shop_name,
+        status: t.status || 'active',
+        expired_at: t.expired_at ? String(t.expired_at).slice(0, 10) : new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)
+      };
+    },
+
+    extendTenantDays(days) {
+      const baseStr = this.editTenantModal.expired_at;
+      const baseMs = baseStr ? Math.max(Date.now(), new Date(`${baseStr}T00:00:00Z`).getTime()) : Date.now();
+      this.editTenantModal.expired_at = new Date(baseMs + days * 86400000).toISOString().slice(0, 10);
+      this.editTenantModal.status = 'active';
+    },
+
+    async saveSuperTenant() {
+      this.loading = true;
+      try {
+        await this.superFetch('/api/super/tenants', {
+          method: 'PATCH',
+          body: JSON.stringify({
+            tenant_id: this.editTenantModal.tenant_id,
+            shop_name: this.editTenantModal.shop_name,
+            status: this.editTenantModal.status,
+            expired_at: this.editTenantModal.expired_at
+          })
+        });
+        this.editTenantModal.open = false;
+        await this.loadSuperOverview();
+        this.notify(`Data outlet ${this.editTenantModal.tenant_id} diperbarui`);
+      } catch (err) {
+        this.notify(err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    async toggleTenantStatus(t) {
+      const nextStatus = t.status === 'active' ? 'suspended' : 'active';
+      this.loading = true;
+      try {
+        await this.superFetch('/api/super/tenants', {
+          method: 'PATCH',
+          body: JSON.stringify({
+            tenant_id: t.tenant_id,
+            status: nextStatus,
+            expired_at: t.expired_at ? String(t.expired_at).slice(0, 10) : ''
+          })
+        });
+        await this.loadSuperOverview();
+        this.notify(`Outlet ${t.tenant_id} sekarang ${nextStatus === 'active' ? 'AKTIF' : 'DINONAKTIFKAN'}`);
+      } catch (err) {
+        this.notify(err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    async deleteSuperTenant(t) {
+      const confirmId = prompt(`PERINGATAN: Seluruh data nota, pelanggan, layanan, dan akun di outlet "${t.shop_name}" akan dihapus permanen.\n\nKetik kode outlet "${t.tenant_id}" untuk konfirmasi:`);
+      if (confirmId !== t.tenant_id) {
+        if (confirmId !== null) this.notify('Kode outlet tidak cocok, penghapusan dibatalkan', 'error');
+        return;
+      }
+      this.loading = true;
+      try {
+        await this.superFetch('/api/super/tenants/delete', {
+          method: 'POST',
+          body: JSON.stringify({ tenant_id: t.tenant_id })
+        });
+        await this.loadSuperOverview();
+        this.notify(`Outlet ${t.tenant_id} beserta seluruh datanya telah dihapus`);
+      } catch (err) {
+        this.notify(err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    openCreateSuperUserModal(defaultTenantId = '') {
+      this.superUserModal = {
+        open: true,
+        mode: 'create',
+        user_id: '',
+        tenant_id: defaultTenantId || (this.superTenants[0]?.tenant_id || ''),
+        full_name: '',
+        username: '',
+        role: 'OWNER',
+        new_password: ''
+      };
+    },
+
+    openResetSuperUserModal(u) {
+      this.superUserModal = {
+        open: true,
+        mode: 'reset',
+        user_id: u.user_id,
+        tenant_id: u.tenant_id,
+        full_name: u.full_name,
+        username: u.username,
+        role: u.role,
+        new_password: ''
+      };
+    },
+
+    async submitSuperUserModal() {
+      const m = this.superUserModal;
+      this.loading = true;
+      try {
+        if (m.mode === 'create') {
+          await this.superFetch('/api/super/users', {
+            method: 'POST',
+            body: JSON.stringify({
+              tenant_id: m.tenant_id,
+              full_name: m.full_name,
+              username: m.username,
+              role: m.role,
+              password: m.new_password
+            })
+          });
+          this.notify(`Akun ${m.username} berhasil ditambahkan`);
+        } else {
+          await this.superFetch('/api/super/users', {
+            method: 'PATCH',
+            body: JSON.stringify({
+              user_id: m.user_id,
+              new_password: m.new_password
+            })
+          });
+          this.notify(`Sandi akun ${m.username} berhasil direset`);
+        }
+        this.superUserModal.open = false;
+        await this.loadSuperOverview();
+      } catch (err) {
+        this.notify(err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    async toggleSuperUserActive(u) {
+      this.loading = true;
+      try {
+        await this.superFetch('/api/super/users', {
+          method: 'PATCH',
+          body: JSON.stringify({
+            user_id: u.user_id,
+            is_active: !u.is_active
+          })
+        });
+        await this.loadSuperOverview();
+        this.notify(`Akun ${u.username} ${!u.is_active ? 'diaktifkan' : 'dinonaktifkan'}`);
+      } catch (err) {
+        this.notify(err.message, 'error');
       } finally {
         this.loading = false;
       }
