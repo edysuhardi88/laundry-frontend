@@ -98,6 +98,9 @@ function laundryApp() {
       end_date: new Date().toISOString().slice(0, 10)
     },
     reportData: null,
+    reportTrendMode: 'daily',
+    trendChartInstance: null,
+    expenseChartInstance: null,
 
     // State Kelola (Owner)
     adminTab: 'services',
@@ -677,17 +680,419 @@ function laundryApp() {
       }
     },
 
-    // --- LAPORAN OWNER ---
+    // --- LAPORAN OWNER, GRAFIK, PDF & EXCEL ---
+    setQuickReportRange(preset) {
+      const now = new Date();
+      if (preset === 'this_month') {
+        this.reportFilter.start_date = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
+        this.reportFilter.end_date = now.toISOString().slice(0, 10);
+      } else if (preset === 'last_month') {
+        const first = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+        const last = new Date(now.getFullYear(), now.getMonth(), 0);
+        this.reportFilter.start_date = first.toISOString().slice(0, 10);
+        this.reportFilter.end_date = last.toISOString().slice(0, 10);
+      } else if (preset === 'last_7_days') {
+        const start = new Date(now.getTime() - 6 * 86400000);
+        this.reportFilter.start_date = start.toISOString().slice(0, 10);
+        this.reportFilter.end_date = now.toISOString().slice(0, 10);
+      }
+      this.loadReport();
+    },
+
+    calcGrowthPct(current, previous) {
+      const cur = Number(current) || 0;
+      const prev = Number(previous) || 0;
+      if (prev === 0 && cur === 0) return { label: '0,0%', isUp: true, neutral: true };
+      if (prev === 0) return { label: '+100%', isUp: true, neutral: false };
+      const pct = ((cur - prev) / Math.abs(prev)) * 100;
+      const sign = pct >= 0 ? '+' : '';
+      return {
+        label: `${sign}${pct.toFixed(1).replace('.', ',')}%`,
+        isUp: pct >= 0,
+        neutral: pct === 0
+      };
+    },
+
     async loadReport() {
       this.loading = true;
       try {
         const q = `start_date=${this.reportFilter.start_date}&end_date=${this.reportFilter.end_date}`;
         this.reportData = await this.apiFetch(`/api/report?${q}`);
+        this.$nextTick(() => {
+          setTimeout(() => this.renderReportCharts(), 60);
+        });
       } catch (err) {
         this.notify(err.message, 'error');
       } finally {
         this.loading = false;
       }
+    },
+
+    getAggregatedTrend() {
+      const daily = this.reportData?.trend_daily || [];
+      if (this.reportTrendMode === 'daily') {
+        return daily.map((d) => {
+          const dt = new Date(`${d.date}T00:00:00`);
+          return {
+            label: dt.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' }),
+            revenue: d.revenue,
+            expense: d.expense
+          };
+        });
+      }
+
+      const grouped = {};
+      for (const d of daily) {
+        const dt = new Date(`${d.date}T00:00:00`);
+        let key = '';
+        if (this.reportTrendMode === 'weekly') {
+          const weekNum = Math.ceil(dt.getDate() / 7);
+          const mon = dt.toLocaleDateString('id-ID', { month: 'short' });
+          key = `Mgg ${weekNum} ${mon}`;
+        } else {
+          key = dt.toLocaleDateString('id-ID', { month: 'short', year: 'numeric' });
+        }
+        if (!grouped[key]) grouped[key] = { label: key, revenue: 0, expense: 0 };
+        grouped[key].revenue += d.revenue;
+        grouped[key].expense += d.expense;
+      }
+      return Object.values(grouped);
+    },
+
+    renderReportCharts() {
+      if (!this.reportData || typeof Chart === 'undefined') return;
+
+      const trendCanvas = document.getElementById('reportTrendChart');
+      const pieCanvas = document.getElementById('reportExpensePieChart');
+
+      if (this.trendChartInstance) {
+        this.trendChartInstance.destroy();
+        this.trendChartInstance = null;
+      }
+      if (this.expenseChartInstance) {
+        this.expenseChartInstance.destroy();
+        this.expenseChartInstance = null;
+      }
+
+      if (trendCanvas) {
+        const series = this.getAggregatedTrend();
+        this.trendChartInstance = new Chart(trendCanvas.getContext('2d'), {
+          type: 'bar',
+          data: {
+            labels: series.map((s) => s.label),
+            datasets: [
+              {
+                label: 'Pendapatan',
+                data: series.map((s) => s.revenue),
+                backgroundColor: '#6D28D9',
+                borderRadius: 6,
+                barPercentage: 0.65
+              },
+              {
+                label: 'Pengeluaran',
+                data: series.map((s) => s.expense),
+                backgroundColor: '#F43F5E',
+                borderRadius: 6,
+                barPercentage: 0.65
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } },
+              tooltip: {
+                callbacks: {
+                  label: (ctx) => `${ctx.dataset.label}: Rp ${Number(ctx.raw || 0).toLocaleString('id-ID')}`
+                }
+              }
+            },
+            scales: {
+              y: {
+                beginAtZero: true,
+                ticks: {
+                  font: { size: 10 },
+                  callback: (val) => 'Rp' + (val >= 1000 ? (val / 1000) + 'rb' : val)
+                },
+                grid: { color: '#F1F5F9' }
+              },
+              x: {
+                ticks: { font: { size: 10 } },
+                grid: { display: false }
+              }
+            }
+          }
+        });
+      }
+
+      if (pieCanvas) {
+        const buckets = this.reportData.income_statement?.opex_buckets || {};
+        const entries = Object.entries(buckets).filter(([, val]) => val > 0);
+        const labels = entries.length > 0 ? entries.map(([k]) => k) : ['Belum Ada Biaya'];
+        const values = entries.length > 0 ? entries.map(([, v]) => v) : [1];
+        const colors = entries.length > 0
+          ? ['#6D28D9', '#0D9488', '#F59E0B', '#E11D48', '#3B82F6', '#64748B']
+          : ['#E2E8F0'];
+
+        this.expenseChartInstance = new Chart(pieCanvas.getContext('2d'), {
+          type: 'doughnut',
+          data: {
+            labels,
+            datasets: [{
+              data: values,
+              backgroundColor: colors,
+              borderWidth: 2,
+              borderColor: '#FFFFFF'
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            cutout: '62%',
+            plugins: {
+              legend: { position: 'bottom', labels: { boxWidth: 11, padding: 10, font: { size: 10 } } },
+              tooltip: {
+                callbacks: {
+                  label: (ctx) => entries.length > 0
+                    ? `${ctx.label}: Rp ${Number(ctx.raw || 0).toLocaleString('id-ID')}`
+                    : 'Belum ada pengeluaran'
+                }
+              }
+            }
+          }
+        });
+      }
+    },
+
+    downloadReportPDF() {
+      if (!this.reportData || !window.jspdf) {
+        return this.notify('Library PDF belum siap, muat ulang halaman', 'error');
+      }
+
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const rd = this.reportData;
+      const shopName = (this.settings.shop_name || 'LAUNDRYPOS OUTLET').toUpperCase();
+      const shopAddr = this.settings.shop_address || 'Alamat Outlet Belum Diatur';
+      const shopWa = this.settings.shop_wa ? `WhatsApp: ${this.settings.shop_wa}` : '';
+      const periodText = `${this.reportFilter.start_date} s/d ${this.reportFilter.end_date}`;
+
+      // 1. KOP SURAT A4
+      doc.setFillColor(91, 33, 182);
+      doc.rect(14, 12, 182, 2.5, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(15);
+      doc.setTextColor(30, 41, 59);
+      doc.text(shopName, 105, 21, { align: 'center' });
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      doc.setTextColor(100, 116, 139);
+      doc.text(`${shopAddr}${shopWa ? ' | ' + shopWa : ''}`, 105, 26.5, { align: 'center' });
+
+      doc.setDrawColor(91, 33, 182);
+      doc.setLineWidth(0.7);
+      doc.line(14, 30, 196, 30);
+      doc.setLineWidth(0.2);
+      doc.line(14, 31.2, 196, 31.2);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(12);
+      doc.setTextColor(15, 23, 42);
+      doc.text('LAPORAN KEUANGAN & ARUS KAS OUTLET', 105, 38, { align: 'center' });
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      doc.setTextColor(71, 85, 105);
+      doc.text(`Periode Laporan: ${periodText}   |   Kode Outlet: ${this.tenantId}`, 105, 43, { align: 'center' });
+
+      const rp = (n) => 'Rp ' + Number(n || 0).toLocaleString('id-ID');
+      const revCat = rd.income_statement?.revenue_by_category || {};
+      const opex = rd.income_statement?.opex_buckets || {};
+      const cf = rd.cash_flow || {};
+
+      // 2. TABEL LAPORAN LABA RUGI (ZEBRA STRIPING)
+      doc.autoTable({
+        startY: 48,
+        head: [['I. LAPORAN LABA RUGI (INCOME STATEMENT)', 'NOMINAL']],
+        body: [
+          [{ content: 'Pendapatan Usaha', styles: { fontStyle: 'bold', fillColor: [243, 232, 255] } }, { content: '', styles: { fillColor: [243, 232, 255] } }],
+          ['   Pendapatan Layanan Kiloan', rp(revCat.Kiloan)],
+          ['   Pendapatan Layanan Satuan', rp(revCat.Satuan)],
+          ['   Pendapatan Layanan Express', rp(revCat.Express)],
+          ['   Pendapatan Layanan Lainnya', rp(revCat.Lainnya)],
+          ['   Potongan Diskon Pelanggan', `- ${rp(rd.summary.total_discount)}`],
+          [{ content: 'Total Pendapatan Bersih', styles: { fontStyle: 'bold' } }, { content: rp(rd.summary.gross_revenue), styles: { fontStyle: 'bold' } }],
+          [{ content: 'Beban Operasional', styles: { fontStyle: 'bold', fillColor: [243, 232, 255] } }, { content: '', styles: { fillColor: [243, 232, 255] } }],
+          ['   Beban Gaji & Konsumsi Karyawan', rp(opex['Gaji & Karyawan'])],
+          ['   Beban Listrik, Gas & Air', rp(opex['Listrik & Air'])],
+          ['   Beban Detergen & Bahan Baku', rp(opex['Detergen & Bahan Baku'])],
+          ['   Beban MDR Payment Gateway (Midtrans)', rp(opex['MDR Gateway (Midtrans)'])],
+          ['   Beban Kemasan & Perawatan Mesin', rp(opex['Kemasan & Perawatan'])],
+          ['   Beban Operasional Lainnya', rp(opex['Operasional Lainnya'])],
+          [{ content: 'Total Beban Operasional', styles: { fontStyle: 'bold' } }, { content: `(${rp(rd.summary.total_expenses)})`, styles: { fontStyle: 'bold', textColor: [225, 29, 72] } }],
+          [{ content: 'LABA / RUGI BERSIH USAHA', styles: { fontStyle: 'bold', fillColor: [237, 233, 254], textColor: [91, 33, 182] } }, { content: rp(rd.summary.net_profit), styles: { fontStyle: 'bold', fillColor: [237, 233, 254], textColor: [13, 148, 136] } }]
+        ],
+        theme: 'striped',
+        headStyles: { fillColor: [91, 33, 182], textColor: 255, fontSize: 9.5 },
+        bodyStyles: { fontSize: 8.5, textColor: [30, 41, 59] },
+        alternateRowStyles: { fillColor: [248, 250, 252] },
+        columnStyles: { 1: { halign: 'right', cellWidth: 52 } },
+        margin: { left: 14, right: 14 }
+      });
+
+      // 3. TABEL LAPORAN ARUS KAS (CASH FLOW)
+      doc.autoTable({
+        startY: doc.lastAutoTable.finalY + 6,
+        head: [['II. LAPORAN ARUS KAS (CASH FLOW)', 'NOMINAL']],
+        body: [
+          ['Kas Fisik di Laci (Cash on Hand - Pembayaran Tunai)', rp(cf.cash_on_hand)],
+          ['Dana Digital di Rekening / Gateway (Cash in Bank / Midtrans)', rp(cf.cash_in_bank)],
+          ['Piutang Pelanggan Belum Lunas (Belum Masuk Kas)', rp(rd.summary.receivables)],
+          [{ content: 'Total Arus Kas Masuk', styles: { fontStyle: 'bold' } }, { content: rp(cf.total_cash_in), styles: { fontStyle: 'bold', textColor: [13, 148, 136] } }],
+          ['Total Arus Kas Keluar (Biaya Operasional)', `(${rp(cf.total_cash_out)})`],
+          [{ content: 'SALDO ARUS KAS BERSIH PERIODE INI', styles: { fontStyle: 'bold', fillColor: [240, 253, 250] } }, { content: rp(cf.net_cash_flow), styles: { fontStyle: 'bold', fillColor: [240, 253, 250], textColor: [13, 148, 136] } }]
+        ],
+        theme: 'striped',
+        headStyles: { fillColor: [13, 148, 136], textColor: 255, fontSize: 9.5 },
+        bodyStyles: { fontSize: 8.5, textColor: [30, 41, 59] },
+        alternateRowStyles: { fillColor: [248, 250, 252] },
+        columnStyles: { 1: { halign: 'right', cellWidth: 52 } },
+        margin: { left: 14, right: 14 }
+      });
+
+      // 4. TABEL RINCIAN PENGELUARAN
+      const expRows = (rd.expense_items || []).map((e, i) => [
+        i + 1,
+        this.formatDate(e.created_at),
+        e.category,
+        e.description,
+        rp(e.amount)
+      ]);
+
+      if (expRows.length > 0) {
+        doc.autoTable({
+          startY: doc.lastAutoTable.finalY + 6,
+          head: [['No', 'Tanggal', 'Kategori', 'Keterangan Pengeluaran', 'Nominal']],
+          body: expRows,
+          theme: 'striped',
+          headStyles: { fillColor: [71, 85, 105], textColor: 255, fontSize: 8.5 },
+          bodyStyles: { fontSize: 8, textColor: [30, 41, 59] },
+          alternateRowStyles: { fillColor: [248, 250, 252] },
+          columnStyles: {
+            0: { cellWidth: 10, halign: 'center' },
+            1: { cellWidth: 28 },
+            2: { cellWidth: 42 },
+            4: { cellWidth: 32, halign: 'right' }
+          },
+          margin: { left: 14, right: 14 }
+        });
+      }
+
+      // 5. BLOK TANDA TANGAN
+      let signY = doc.lastAutoTable.finalY + 12;
+      if (signY > 245) {
+        doc.addPage();
+        signY = 24;
+      }
+
+      const printDate = new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' });
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      doc.setTextColor(51, 65, 85);
+      doc.text(`Dicetak pada: ${printDate}`, 196, signY, { align: 'right' });
+
+      const boxY = signY + 7;
+      doc.text('Dibuat Oleh,', 45, boxY, { align: 'center' });
+      doc.text('Mengetahui / Disetujui,', 155, boxY, { align: 'center' });
+
+      doc.setDrawColor(148, 163, 184);
+      doc.line(20, boxY + 22, 70, boxY + 22);
+      doc.line(130, boxY + 22, 180, boxY + 22);
+
+      doc.setFont('helvetica', 'bold');
+      doc.text(this.user?.full_name || 'Admin Outlet', 45, boxY + 27, { align: 'center' });
+      doc.text('Pemilik Outlet', 155, boxY + 27, { align: 'center' });
+
+      doc.save(`Laporan-Keuangan-${this.tenantId}-${this.reportFilter.start_date}_sd_${this.reportFilter.end_date}.pdf`);
+      this.notify('File PDF Laporan Keuangan berhasil diunduh');
+    },
+
+    exportReportExcel() {
+      if (!this.reportData || typeof XLSX === 'undefined') {
+        return this.notify('Library Excel belum siap, muat ulang halaman', 'error');
+      }
+
+      const rd = this.reportData;
+      const revCat = rd.income_statement?.revenue_by_category || {};
+      const opex = rd.income_statement?.opex_buckets || {};
+      const cf = rd.cash_flow || {};
+
+      // Sheet 1: Ringkasan Laba Rugi & Arus Kas
+      const summarySheetData = [
+        ['LAPORAN KEUANGAN OUTLET', this.settings.shop_name || this.tenantId],
+        ['Periode', `${this.reportFilter.start_date} s/d ${this.reportFilter.end_date}`],
+        [],
+        ['LAPORAN LABA RUGI', 'NOMINAL (RP)'],
+        ['Pendapatan Layanan Kiloan', revCat.Kiloan || 0],
+        ['Pendapatan Layanan Satuan', revCat.Satuan || 0],
+        ['Pendapatan Layanan Express', revCat.Express || 0],
+        ['Pendapatan Layanan Lainnya', revCat.Lainnya || 0],
+        ['Potongan Diskon', -(rd.summary.total_discount || 0)],
+        ['Total Pendapatan Bersih', rd.summary.gross_revenue || 0],
+        ['Beban Gaji & Karyawan', opex['Gaji & Karyawan'] || 0],
+        ['Beban Listrik & Air', opex['Listrik & Air'] || 0],
+        ['Beban Detergen & Bahan Baku', opex['Detergen & Bahan Baku'] || 0],
+        ['Beban MDR Gateway (Midtrans)', opex['MDR Gateway (Midtrans)'] || 0],
+        ['Beban Kemasan & Perawatan', opex['Kemasan & Perawatan'] || 0],
+        ['Beban Operasional Lainnya', opex['Operasional Lainnya'] || 0],
+        ['Total Beban Operasional', rd.summary.total_expenses || 0],
+        ['Laba / Rugi Bersih Usaha', rd.summary.net_profit || 0],
+        [],
+        ['LAPORAN ARUS KAS', 'NOMINAL (RP)'],
+        ['Kas Fisik di Laci (Cash on Hand)', cf.cash_on_hand || 0],
+        ['Dana Digital Rekening / Midtrans (Cash in Bank)', cf.cash_in_bank || 0],
+        ['Piutang Belum Lunas', rd.summary.receivables || 0],
+        ['Total Kas Masuk', cf.total_cash_in || 0],
+        ['Total Kas Keluar', cf.total_cash_out || 0],
+        ['Arus Kas Bersih', cf.net_cash_flow || 0]
+      ];
+
+      // Sheet 2: Raw Data Transaksi Order
+      const orderRows = (rd.raw_orders || []).map((o) => ({
+        'No. Nota': o.order_id,
+        'Waktu Transaksi': o.created_at,
+        'Nama Pelanggan': o.customer_name,
+        'No. WhatsApp': o.customer_wa,
+        'Rincian Item': o.items_summary,
+        'Subtotal (Rp)': o.subtotal,
+        'Diskon (Rp)': o.discount,
+        'Total Tagihan (Rp)': o.grand_total,
+        'Jumlah Dibayar (Rp)': o.paid_amount,
+        'Metode Pembayaran': o.payment_method,
+        'Kanal Kas': o.cash_channel,
+        'Status Pembayaran': o.payment_status,
+        'Status Cucian': o.laundry_status
+      }));
+
+      // Sheet 3: Raw Data Pengeluaran
+      const expenseRows = (rd.expense_items || []).map((e) => ({
+        'ID Pengeluaran': e.expense_id,
+        'Waktu Catat': e.created_at,
+        'Kategori': e.category,
+        'Keterangan': e.description,
+        'Nominal (Rp)': Number(e.amount) || 0,
+        'Dicatat Oleh': e.created_by || ''
+      }));
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summarySheetData), 'Laba_Rugi_Arus_Kas');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(orderRows.length ? orderRows : [{ Info: 'Tidak ada data transaksi' }]), 'Raw_Transaksi');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(expenseRows.length ? expenseRows : [{ Info: 'Tidak ada data pengeluaran' }]), 'Raw_Pengeluaran');
+
+      XLSX.writeFile(wb, `Audit-Keuangan-${this.tenantId}-${this.reportFilter.start_date}_sd_${this.reportFilter.end_date}.xlsx`);
+      this.notify('File Excel (.xlsx) siap audit berhasil diunduh');
     },
 
     // --- KELOLA MASTER DATA & AKUN STAF (OWNER) ---
