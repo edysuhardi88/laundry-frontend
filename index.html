@@ -409,14 +409,83 @@
             <!-- Kolom Kanan (Pembayaran & Ringkasan Checkout) -->
             <div class="lg:col-span-5 lg:sticky lg:top-6">
               <div class="bg-white p-4 lg:p-5 rounded-2xl shadow-sm border border-slate-200/80 space-y-3.5">
-                <h2 class="text-sm font-bold text-slate-800">3. Pembayaran & Lokasi Rak</h2>
+                <h2 class="text-sm font-bold text-slate-800">3. Promo, Pembayaran & Lokasi Rak</h2>
 
+                <!-- Pemilih Promo Diskon -->
+                <div class="bg-[#F8FAFC] border border-slate-200/90 p-3 rounded-xl space-y-2">
+                  <div class="flex items-center justify-between">
+                    <label class="text-[11px] font-bold text-slate-700">Kode / Pilihan Promo</label>
+                    <span class="text-[10px] text-slate-400" x-text="activePromos.length + ' promo aktif'"></span>
+                  </div>
+
+                  <div x-show="!pos.applied_promo" class="space-y-2">
+                    <select x-show="activePromos.length > 0"
+                            @change="if ($event.target.value) { applyPromoCode($event.target.value); $event.target.value = ''; }"
+                            class="w-full px-2.5 py-2 border border-slate-300 rounded-xl text-xs bg-white text-slate-700 focus:outline-none focus:border-[#6D28D9]">
+                      <option value="">-- Pilih Promo Aktif Outlet --</option>
+                      <template x-for="prm in activePromos" :key="prm.promo_id">
+                        <option :value="prm.code"
+                                x-text="`${prm.code} - ${prm.name} (${prm.discount_type === 'PERCENT' ? prm.discount_value + '%' : 'Rp' + formatNum(prm.discount_value)})${Number(prm.min_subtotal) > 0 ? ' • Min. Rp' + formatNum(prm.min_subtotal) : ''}`"></option>
+                      </template>
+                    </select>
+
+                    <div class="flex gap-1.5">
+                      <input type="text" x-model="pos.promo_code_input" @keydown.enter.prevent="applyPromoCode()"
+                             placeholder="Atau ketik kode promo..."
+                             class="flex-1 min-w-0 px-3 py-1.5 border border-slate-300 rounded-xl text-xs uppercase bg-white focus:outline-none focus:border-[#6D28D9]" />
+                      <button type="button" @click="applyPromoCode()"
+                              class="px-3.5 py-1.5 bg-[#6D28D9] hover:bg-[#5B21B6] text-white font-semibold rounded-xl text-xs shrink-0 transition">
+                        Pakai
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Badge Promo Aktif Terpasang -->
+                  <div x-show="pos.applied_promo" class="space-y-1">
+                    <div class="flex items-center justify-between gap-2 bg-[#EDE9FE] border border-[#C4B5FD] px-3 py-2 rounded-xl">
+                      <div class="min-w-0">
+                        <p class="text-xs font-extrabold text-[#5B21B6] truncate">
+                          🏷️ <span x-text="pos.applied_promo?.code"></span> — <span x-text="pos.applied_promo?.name"></span>
+                        </p>
+                        <p class="text-[11px] text-slate-700">
+                          Diskon <span class="font-bold" x-text="pos.applied_promo?.discount_type === 'PERCENT' ? pos.applied_promo?.discount_value + '%' : 'Rp ' + formatNum(pos.applied_promo?.discount_value)"></span>
+                          <span x-show="posDiscountAmount > 0" class="text-[#0D9488] font-bold" x-text="`(-Rp ${formatNum(posDiscountAmount)})`"></span>
+                        </p>
+                      </div>
+                      <button type="button" @click="removeAppliedPromo()"
+                              class="text-xs font-bold text-rose-600 bg-white hover:bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200 shrink-0 transition">
+                        Lepas
+                      </button>
+                    </div>
+                    <p x-show="posPromoWarning" class="text-[11px] font-semibold text-amber-700 px-1" x-text="posPromoWarning"></p>
+                  </div>
+                </div>
+
+                <!-- Diskon Manual (Rp atau %) & Nomor Rak -->
                 <div class="grid grid-cols-2 gap-2.5">
                   <div class="min-w-0">
-                    <label class="block text-[11px] text-slate-500 mb-1">Diskon (Rp)</label>
-                    <input type="number" min="0" x-model="pos.discount"
-                           @input="pos.paid_amount = pos.payment_method === 'BELUM_BAYAR' ? 0 : posGrandTotal"
-                           class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-[#6D28D9]" />
+                    <div class="flex items-center justify-between mb-1">
+                      <label class="text-[11px] text-slate-500">Diskon Manual</label>
+                      <div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-[10px]">
+                        <button type="button" @click="setDiscountType('FIXED')"
+                                :disabled="Boolean(pos.applied_promo)"
+                                :class="pos.discount_type === 'FIXED' ? 'bg-white text-[#5B21B6] font-bold shadow-xs' : 'text-slate-500'"
+                                class="px-1.5 py-0.5 rounded-md disabled:opacity-50">Rp</button>
+                        <button type="button" @click="setDiscountType('PERCENT')"
+                                :disabled="Boolean(pos.applied_promo)"
+                                :class="pos.discount_type === 'PERCENT' ? 'bg-white text-[#5B21B6] font-bold shadow-xs' : 'text-slate-500'"
+                                class="px-1.5 py-0.5 rounded-md disabled:opacity-50">%</button>
+                      </div>
+                    </div>
+                    <input type="number" min="0" :max="pos.discount_type === 'PERCENT' ? 100 : undefined"
+                           x-model="pos.discount_input"
+                           :disabled="Boolean(pos.applied_promo)"
+                           @input="syncPosPaidAmount()"
+                           :placeholder="pos.discount_type === 'PERCENT' ? '0 - 100' : '0'"
+                           class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:border-[#6D28D9]" />
+                    <p x-show="!pos.applied_promo && posDiscountAmount > 0"
+                       class="text-[10px] font-semibold text-[#0D9488] mt-0.5"
+                       x-text="`Potongan: -Rp ${formatNum(posDiscountAmount)}`"></p>
                   </div>
                   <div class="min-w-0">
                     <label class="block text-[11px] text-slate-500 mb-1">Nomor Rak / Keranjang</label>
@@ -861,9 +930,11 @@
         <!-- TAB E: KELOLA OUTLET (KHUSUS OWNER)                   -->
         <!-- ===================================================== -->
         <main x-show="view === 'admin' && user?.role === 'OWNER'" class="p-4 lg:p-6 space-y-4">
-          <div class="grid grid-cols-3 gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200/80 max-w-md">
+          <div class="grid grid-cols-4 gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200/80 max-w-lg">
             <button @click="adminTab = 'services'" :class="adminTab === 'services' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-600 font-medium'"
                     class="py-2 rounded-xl text-xs transition">Layanan</button>
+            <button @click="adminTab = 'promos'; loadPromos()" :class="adminTab === 'promos' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-600 font-medium'"
+                    class="py-2 rounded-xl text-xs transition">Promo</button>
             <button @click="adminTab = 'settings'" :class="adminTab === 'settings' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-600 font-medium'"
                     class="py-2 rounded-xl text-xs transition">Info Toko</button>
             <button @click="adminTab = 'users'; loadStaffUsers()" :class="adminTab === 'users' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-600 font-medium'"
@@ -899,6 +970,117 @@
                     <p class="text-xs text-slate-500" x-text="`Rp ${formatNum(s.price)} / ${s.unit} • Estimasi ${s.duration_hours} jam`"></p>
                   </div>
                   <button @click="editServiceItem(s)" class="shrink-0 text-xs font-semibold text-[#5B21B6] px-3 py-1.5 bg-[#EDE9FE] hover:bg-[#DDD6FE] rounded-lg transition">Edit</button>
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <!-- Kelola Promo Diskon -->
+          <div x-show="adminTab === 'promos'" class="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start">
+            <div class="bg-white p-4 lg:p-5 rounded-2xl border border-slate-200/80 space-y-3 lg:col-span-5">
+              <div class="flex justify-between items-center">
+                <h3 class="text-sm font-bold text-slate-800" x-text="promoForm.promo_id ? 'Edit Promo Diskon' : 'Buat Promo Diskon Baru'"></h3>
+                <button x-show="promoForm.promo_id" @click="resetPromoForm" class="text-xs text-rose-600 font-semibold">Batal Edit</button>
+              </div>
+
+              <div>
+                <label class="block text-[11px] font-medium text-slate-500 mb-1">Nama Promo *</label>
+                <input type="text" x-model="promoForm.name" placeholder="Contoh: Promo Akhir Pekan"
+                       class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-[#6D28D9]" />
+              </div>
+
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="block text-[11px] font-medium text-slate-500 mb-1">Kode Promo *</label>
+                  <input type="text" x-model="promoForm.code" placeholder="WEEKEND15"
+                         class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm uppercase font-mono focus:outline-none focus:border-[#6D28D9]" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-medium text-slate-500 mb-1">Jenis Potongan</label>
+                  <select x-model="promoForm.discount_type"
+                          class="w-full px-2.5 py-2 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:border-[#6D28D9]">
+                    <option value="PERCENT">Persentase (%)</option>
+                    <option value="FIXED">Nominal Tetap (Rp)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="block text-[11px] font-medium text-slate-500 mb-1"
+                         x-text="promoForm.discount_type === 'PERCENT' ? 'Persentase Diskon (%)' : 'Nominal Diskon (Rp)'"></label>
+                  <input type="number" min="1" :max="promoForm.discount_type === 'PERCENT' ? 100 : undefined"
+                         x-model="promoForm.discount_value"
+                         :placeholder="promoForm.discount_type === 'PERCENT' ? '15' : '5000'"
+                         class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-bold focus:outline-none focus:border-[#6D28D9]" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-medium text-slate-500 mb-1">Minimal Transaksi (Rp)</label>
+                  <input type="number" min="0" x-model="promoForm.min_subtotal" placeholder="0 = tanpa minimal"
+                         class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-[#6D28D9]" />
+                </div>
+              </div>
+
+              <div x-show="promoForm.discount_type === 'PERCENT'">
+                <label class="block text-[11px] font-medium text-slate-500 mb-1">Maksimal Potongan Rupiah (0 = tanpa batas)</label>
+                <input type="number" min="0" x-model="promoForm.max_discount" placeholder="Contoh: 15000"
+                       class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-[#6D28D9]" />
+              </div>
+
+              <label class="flex items-center gap-2 text-xs font-medium text-slate-700 pt-1">
+                <input type="checkbox" x-model="promoForm.is_active" class="rounded text-[#6D28D9] focus:ring-[#6D28D9]" />
+                <span>Promo aktif dan dapat digunakan di kasir</span>
+              </label>
+
+              <button @click="savePromo" class="w-full bg-[#6D28D9] hover:bg-[#5B21B6] text-white font-semibold py-2.5 rounded-xl text-sm transition">
+                Simpan Promo Diskon
+              </button>
+            </div>
+
+            <div class="bg-white rounded-2xl border border-slate-200/80 divide-y divide-slate-100 lg:col-span-7">
+              <div class="p-3.5 lg:px-5 flex items-center justify-between">
+                <h3 class="text-sm font-bold text-slate-800">Daftar Promo Outlet</h3>
+                <button @click="loadPromos" class="text-xs font-semibold text-[#6D28D9]">↻ Muat Ulang</button>
+              </div>
+
+              <div x-show="promos.length === 0" class="p-6 text-center text-xs text-slate-400">
+                Belum ada promo diskon yang dibuat untuk outlet ini.
+              </div>
+
+              <template x-for="p in promos" :key="p.promo_id">
+                <div class="p-3.5 lg:px-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                  <div class="min-w-0 space-y-1">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="px-2 py-0.5 rounded bg-[#EDE9FE] text-[#5B21B6] font-mono font-bold text-xs" x-text="p.code"></span>
+                      <span class="text-sm font-bold text-slate-800 truncate" x-text="p.name"></span>
+                      <span class="px-2 py-0.5 rounded text-[10px] font-bold"
+                            :class="p.is_active ? 'bg-teal-50 text-[#0D9488]' : 'bg-slate-100 text-slate-500'"
+                            x-text="p.is_active ? 'AKTIF' : 'NONAKTIF'"></span>
+                    </div>
+                    <p class="text-xs text-slate-600">
+                      Potongan:
+                      <strong class="text-[#0D9488]"
+                              x-text="p.discount_type === 'PERCENT' ? `${p.discount_value}%` : `Rp ${formatNum(p.discount_value)}`"></strong>
+                      <span x-show="Number(p.min_subtotal) > 0" x-text="` • Min. Rp ${formatNum(p.min_subtotal)}`"></span>
+                      <span x-show="p.discount_type === 'PERCENT' && Number(p.max_discount) > 0"
+                            x-text="` • Maks. Rp ${formatNum(p.max_discount)}`"></span>
+                    </p>
+                  </div>
+
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button @click="togglePromoStatus(p)"
+                            class="text-xs font-semibold px-2.5 py-1.5 rounded-lg transition"
+                            :class="p.is_active ? 'bg-amber-50 text-amber-700 hover:bg-amber-100' : 'bg-teal-50 text-[#0D9488] hover:bg-teal-100'"
+                            x-text="p.is_active ? 'Nonaktifkan' : 'Aktifkan'"></button>
+                    <button @click="editPromoItem(p)"
+                            class="text-xs font-semibold text-[#5B21B6] px-2.5 py-1.5 bg-[#EDE9FE] hover:bg-[#DDD6FE] rounded-lg transition">
+                      Edit
+                    </button>
+                    <button @click="deletePromo(p)"
+                            class="text-xs font-semibold text-rose-600 px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 rounded-lg transition">
+                      Hapus
+                    </button>
+                  </div>
                 </div>
               </template>
             </div>
