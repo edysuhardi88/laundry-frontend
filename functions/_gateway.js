@@ -1,6 +1,5 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-const CACHE_TTL_SECONDS = 600;
 
 function base64UrlEncode(input) {
   const bytes = typeof input === 'string' ? encoder.encode(input) : new Uint8Array(input);
@@ -16,6 +15,11 @@ function base64UrlDecodeToBytes(str) {
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
+}
+
+async function hashSHA256(text) {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(String(text)));
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 async function getHmacKey(secret) {
@@ -57,206 +61,528 @@ function corsHeaders(env) {
   };
 }
 
-function jsonRes(data, status, env, extraHeaders = {}) {
+function jsonRes(data, status, env) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders(env), ...extraHeaders },
+    headers: { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders(env) },
   });
 }
 
 async function resolveTenant(tenantId, env) {
   const cleanId = String(tenantId || '').trim().toLowerCase();
   if (!cleanId) return { error: 'Header X-Tenant-ID wajib diisi.', status: 400 };
-  const raw = await env.LAUNDRY_TENANTS.get(cleanId);
-  if (!raw) return { error: 'Kode outlet tidak terdaftar.', status: 404 };
-  let tenant;
-  try { tenant = JSON.parse(raw); } catch { return { error: 'Konfigurasi tenant rusak.', status: 500 }; }
+  if (!env.DB) return { error: 'Binding database D1 (DB) belum terpasang.', status: 500 };
+
+  const tenant = await env.DB.prepare('SELECT tenant_id, status, expired_at FROM tenants WHERE tenant_id = ?')
+    .bind(cleanId)
+    .first();
+
+  if (!tenant) return { error: 'Kode outlet tidak terdaftar.', status: 404 };
   if (tenant.status !== 'active') return { error: 'Akun outlet sedang dinonaktifkan.', status: 402 };
   if (tenant.expired_at) {
     const expStr = tenant.expired_at.includes('T') ? tenant.expired_at : `${tenant.expired_at}T23:59:59Z`;
     if (Date.now() > new Date(expStr).getTime()) return { error: 'Masa langganan outlet telah berakhir.', status: 402 };
   }
-  const secret = tenant.api_secret || env.DEFAULT_GAS_SECRET;
-  if (!tenant.gas_url || !secret) return { error: 'Konfigurasi backend outlet belum lengkap.', status: 500 };
-  return { tenant: { ...tenant, id: cleanId, api_secret: secret } };
+  return { tenantId: cleanId };
 }
 
-async function parseGasResponse(res) {
-  const text = await res.text();
-  try { return JSON.parse(text); } catch { return { ok: false, code: 502, error: 'Respons Apps Script tidak valid.' }; }
+function formatOrderRow(row) {
+  let items = [];
+  try { items = JSON.parse(row.items_json || '[]'); } catch { items = []; }
+  return {
+    order_id: row.order_id,
+    customer_name: row.customer_name,
+    customer_wa: row.customer_wa,
+    customer_address: row.customer_address || '',
+    items,
+    subtotal: Number(row.subtotal) || 0,
+    discount: Number(row.discount) || 0,
+    grand_total: Number(row.grand_total) || 0,
+    paid_amount: Number(row.paid_amount) || 0,
+    payment_method: row.payment_method,
+    payment_status: row.payment_status,
+    laundry_status: row.laundry_status,
+    rack_number: row.rack_number || '',
+    notes: row.notes || '',
+    created_at: row.created_at,
+    est_done_at: row.est_done_at
+  };
 }
 
-async function forwardGetToGAS(tenant, action, queryParams = {}, role = 'GUEST') {
-  const url = new URL(tenant.gas_url);
-  url.searchParams.set('action', action);
-  url.searchParams.set('secret', tenant.api_secret);
-  url.searchParams.set('_role', role);
-  for (const [k, v] of Object.entries(queryParams)) {
-    if (v !== null && v !== undefined && v !== '') url.searchParams.set(k, String(v));
-  }
-  const res = await fetch(url.toString(), { method: 'GET', redirect: 'follow' });
-  return parseGasResponse(res);
+function normalizePhoneWA(raw) {
+  let digits = String(raw || '').replace(/\D/g, '');
+  if (digits.startsWith('0')) digits = '62' + digits.slice(1);
+  return digits;
 }
 
-async function forwardPostToGAS(tenant, action, payload = {}, authUser = null) {
-  const res = await fetch(tenant.gas_url, {
-    method: 'POST',
-    redirect: 'follow',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      action,
-      secret: tenant.api_secret,
-      _auth: authUser || { role: 'GUEST', username: '', full_name: '' },
-      payload,
-    }),
-  });
-  return parseGasResponse(res);
-}
-
-function buildCacheKey(tenantId, cacheName) {
-  return new Request(`https://cache.laundry.internal/${tenantId}/${cacheName}`, { method: 'GET' });
-}
-
-async function getWithCache(tenant, action, cacheName, role, env, ctx) {
-  const cache = caches.default;
-  const cacheKey = buildCacheKey(tenant.id, cacheName);
-  const cached = await cache.match(cacheKey);
-  if (cached) {
-    return new Response(await cached.text(), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', 'X-Cache': 'HIT', ...corsHeaders(env) },
-    });
-  }
-  const gasRes = await forwardGetToGAS(tenant, action, {}, role);
-  const status = gasRes.code || (gasRes.ok ? 200 : 500);
-  if (gasRes.ok) {
-    ctx.waitUntil(cache.put(cacheKey, new Response(JSON.stringify(gasRes), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}` },
-    })));
-  }
-  return jsonRes(gasRes, status, env, { 'X-Cache': 'MISS' });
-}
-
-export async function handleGatewayRequest(request, env, ctx) {
+export async function handleGatewayRequest(request, env) {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(env) });
+
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '');
   const method = request.method;
 
+  // --- ENDPOINT TRACKING PUBLIK ---
   const trackMatch = path.match(/^\/public\/([a-zA-Z0-9_-]+)\/track\/([a-zA-Z0-9_-]+)$/);
   if (method === 'GET' && trackMatch) {
-    const [, tenantId, orderId] = trackMatch;
-    const { tenant, error, status } = await resolveTenant(tenantId, env);
+    const [, rawTenantId, rawOrderId] = trackMatch;
+    const { tenantId, error, status } = await resolveTenant(rawTenantId, env);
     if (error) return jsonRes({ ok: false, error }, status, env);
-    const gasRes = await forwardGetToGAS(tenant, 'trackOrder', { order_id: orderId });
-    return jsonRes(gasRes, gasRes.code || 200, env);
+
+    const orderId = rawOrderId.trim().toUpperCase();
+    const orderRow = await env.DB.prepare('SELECT * FROM orders WHERE tenant_id = ? AND order_id = ?')
+      .bind(tenantId, orderId)
+      .first();
+
+    if (!orderRow) return jsonRes({ ok: false, error: 'Nomor nota tidak ditemukan.' }, 404, env);
+
+    const shop = await env.DB.prepare('SELECT shop_name, shop_wa FROM settings WHERE tenant_id = ?')
+      .bind(tenantId)
+      .first();
+
+    const parts = String(orderRow.customer_name || '').trim().split(/\s+/);
+    const maskedName = parts.map((p, idx) => (idx === 0 ? p : p[0] + '***')).join(' ');
+    const order = formatOrderRow(orderRow);
+
+    return jsonRes({
+      ok: true,
+      code: 200,
+      data: {
+        shop_name: shop?.shop_name || 'Laundry',
+        shop_wa: shop?.shop_wa || '',
+        order_id: order.order_id,
+        customer_initial: maskedName,
+        laundry_status: order.laundry_status,
+        payment_status: order.payment_status,
+        rack_number: order.rack_number,
+        est_done_at: order.est_done_at,
+        grand_total: order.grand_total,
+        items: order.items
+      }
+    }, 200, env);
   }
 
   if (!path.startsWith('/api/')) return jsonRes({ ok: false, error: 'Endpoint tidak ditemukan.' }, 404, env);
 
-  const tenantId = request.headers.get('X-Tenant-ID');
-  const { tenant, error: tenantErr, status: tenantStatus } = await resolveTenant(tenantId, env);
+  const headerTenant = request.headers.get('X-Tenant-ID');
+  const { tenantId, error: tenantErr, status: tenantStatus } = await resolveTenant(headerTenant, env);
   if (tenantErr) return jsonRes({ ok: false, error: tenantErr }, tenantStatus, env);
 
+  // --- LOGIN ---
   if (method === 'POST' && path === '/api/login') {
     let payload;
     try { payload = await request.json(); } catch { return jsonRes({ ok: false, error: 'Format JSON tidak valid.' }, 400, env); }
-    const gasRes = await forwardPostToGAS(tenant, 'login', payload);
-    if (!gasRes.ok) return jsonRes(gasRes, gasRes.code || 401, env);
-    const user = gasRes.data;
-    const token = await signJWT({ user_id: user.user_id, username: user.username, role: user.role, full_name: user.full_name, tenant_id: tenant.id }, env.JWT_SECRET, 86400);
-    return jsonRes({ ok: true, code: 200, data: { token, user } }, 200, env);
+
+    const username = String(payload.username || '').trim();
+    const password = String(payload.password || '');
+    if (!username || !password) return jsonRes({ ok: false, error: 'Username dan password wajib diisi.' }, 400, env);
+
+    const userRow = await env.DB.prepare(
+      'SELECT user_id, username, password_hash, full_name, role, is_active FROM users WHERE tenant_id = ? AND lower(username) = lower(?)'
+    ).bind(tenantId, username).first();
+
+    if (!userRow || !userRow.is_active) {
+      return jsonRes({ ok: false, error: 'Username tidak ditemukan atau nonaktif.' }, 401, env);
+    }
+
+    const inputHash = await hashSHA256(password);
+    if (inputHash !== userRow.password_hash) {
+      return jsonRes({ ok: false, error: 'Password salah.' }, 401, env);
+    }
+
+    const userObj = {
+      user_id: userRow.user_id,
+      username: userRow.username,
+      role: userRow.role,
+      full_name: userRow.full_name
+    };
+    const token = await signJWT({ ...userObj, tenant_id: tenantId }, env.JWT_SECRET, 86400);
+    return jsonRes({ ok: true, code: 200, data: { token, user: userObj } }, 200, env);
   }
 
+  // --- VERIFIKASI JWT UNTUK SEMUA ENDPOINT TERPROTEKSI ---
   const authHeader = request.headers.get('Authorization') || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   const user = await verifyJWT(token, env.JWT_SECRET);
   if (!user) return jsonRes({ ok: false, error: 'Sesi habis atau token tidak valid.' }, 401, env);
-  if (user.tenant_id !== tenant.id) return jsonRes({ ok: false, error: 'Token tidak sesuai dengan outlet.' }, 403, env);
+  if (user.tenant_id !== tenantId) return jsonRes({ ok: false, error: 'Token tidak sesuai dengan outlet.' }, 403, env);
 
   const requireOwner = () => user.role !== 'OWNER' ? jsonRes({ ok: false, error: 'Akses khusus Owner.' }, 403, env) : null;
 
   try {
     if (method === 'GET') {
       if (path === '/api/bootstrap') {
-        const gasRes = await forwardGetToGAS(tenant, 'bootstrap', {}, user.role);
-        return jsonRes(gasRes, gasRes.code || 200, env);
+        const [srvRes, cfgRow, ordRes] = await env.DB.batch([
+          env.DB.prepare('SELECT * FROM services WHERE tenant_id = ? ORDER BY name ASC').bind(tenantId),
+          env.DB.prepare('SELECT * FROM settings WHERE tenant_id = ?').bind(tenantId),
+          env.DB.prepare('SELECT * FROM orders WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 150').bind(tenantId)
+        ]);
+
+        const services = (srvRes.results || []).map((s) => ({ ...s, is_active: Boolean(s.is_active) }));
+        const settings = (cfgRow.results && cfgRow.results[0]) || { shop_name: 'LaundryPOS', shop_address: '', shop_wa: '', receipt_footer: '' };
+        const orders = (ordRes.results || []).map(formatOrderRow);
+
+        return jsonRes({ ok: true, code: 200, data: { services, settings, orders } }, 200, env);
       }
-      if (path === '/api/services') return getWithCache(tenant, 'getServices', 'services', user.role, env, ctx);
-      if (path === '/api/settings') return getWithCache(tenant, 'getSettings', 'settings', user.role, env, ctx);
+
+      if (path === '/api/services') {
+        const { results } = await env.DB.prepare('SELECT * FROM services WHERE tenant_id = ? ORDER BY name ASC').bind(tenantId).all();
+        return jsonRes({ ok: true, code: 200, data: results.map((s) => ({ ...s, is_active: Boolean(s.is_active) })) }, 200, env);
+      }
+
+      if (path === '/api/settings') {
+        const row = await env.DB.prepare('SELECT * FROM settings WHERE tenant_id = ?').bind(tenantId).first();
+        return jsonRes({ ok: true, code: 200, data: row || {} }, 200, env);
+      }
+
       if (path === '/api/orders') {
-        const gasRes = await forwardGetToGAS(tenant, 'getOrders', { status: url.searchParams.get('status'), payment_status: url.searchParams.get('payment_status'), search: url.searchParams.get('search'), limit: url.searchParams.get('limit') }, user.role);
-        return jsonRes(gasRes, gasRes.code || 200, env);
+        const limit = Math.min(300, Math.max(1, Number(url.searchParams.get('limit')) || 150));
+        const { results } = await env.DB.prepare('SELECT * FROM orders WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ?')
+          .bind(tenantId, limit)
+          .all();
+        return jsonRes({ ok: true, code: 200, data: results.map(formatOrderRow) }, 200, env);
       }
+
       if (path === '/api/customers') {
-        const gasRes = await forwardGetToGAS(tenant, 'getCustomers', { search: url.searchParams.get('search') }, user.role);
-        return jsonRes(gasRes, gasRes.code || 200, env);
+        const q = `%${String(url.searchParams.get('search') || '').trim()}%`;
+        const { results } = await env.DB.prepare(
+          'SELECT * FROM customers WHERE tenant_id = ? AND (phone_wa LIKE ? OR lower(name) LIKE lower(?)) LIMIT 10'
+        ).bind(tenantId, q, q).all();
+        return jsonRes({ ok: true, code: 200, data: results }, 200, env);
       }
-      if (path === '/api/report') {
-        const denied = requireOwner();
-        if (denied) return denied;
-        const gasRes = await forwardGetToGAS(tenant, 'getReport', { start_date: url.searchParams.get('start_date'), end_date: url.searchParams.get('end_date') }, user.role);
-        return jsonRes(gasRes, gasRes.code || 200, env);
-      }
+
       if (path === '/api/users') {
         const denied = requireOwner();
         if (denied) return denied;
-        const gasRes = await forwardGetToGAS(tenant, 'getUsers', {}, user.role);
-        return jsonRes(gasRes, gasRes.code || 200, env);
+        const { results } = await env.DB.prepare(
+          'SELECT user_id, username, full_name, role, is_active FROM users WHERE tenant_id = ? ORDER BY role DESC, full_name ASC'
+        ).bind(tenantId).all();
+        return jsonRes({ ok: true, code: 200, data: results.map((u) => ({ ...u, is_active: Boolean(u.is_active) })) }, 200, env);
+      }
+
+      if (path === '/api/report') {
+        const denied = requireOwner();
+        if (denied) return denied;
+
+        const startDate = url.searchParams.get('start_date') || '2000-01-01';
+        const endDate = url.searchParams.get('end_date') || '2099-12-31';
+
+        const [ordRes, expRes] = await env.DB.batch([
+          env.DB.prepare(
+            "SELECT * FROM orders WHERE tenant_id = ? AND laundry_status != 'BATAL' AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?"
+          ).bind(tenantId, startDate, endDate),
+          env.DB.prepare(
+            'SELECT * FROM expenses WHERE tenant_id = ? AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ? ORDER BY created_at DESC'
+          ).bind(tenantId, startDate, endDate)
+        ]);
+
+        const orders = ordRes.results || [];
+        const expenses = expRes.results || [];
+
+        let grossRevenue = 0;
+        let cashIn = 0;
+        let receivables = 0;
+        const paymentBreakdown = {};
+
+        for (const o of orders) {
+          const grand = Number(o.grand_total) || 0;
+          const paid = Number(o.paid_amount) || 0;
+          grossRevenue += grand;
+          cashIn += paid;
+          if (grand > paid) receivables += (grand - paid);
+          if (paid > 0) {
+            const m = o.payment_method || 'TUNAI';
+            paymentBreakdown[m] = (paymentBreakdown[m] || 0) + paid;
+          }
+        }
+
+        let totalExpenses = 0;
+        const expenseBreakdown = {};
+        for (const e of expenses) {
+          const amt = Number(e.amount) || 0;
+          totalExpenses += amt;
+          const cat = e.category || 'Lain-lain';
+          expenseBreakdown[cat] = (expenseBreakdown[cat] || 0) + amt;
+        }
+
+        return jsonRes({
+          ok: true,
+          code: 200,
+          data: {
+            summary: {
+              total_orders: orders.length,
+              gross_revenue: grossRevenue,
+              cash_in: cashIn,
+              receivables,
+              total_expenses: totalExpenses,
+              net_profit: cashIn - totalExpenses
+            },
+            payment_breakdown: paymentBreakdown,
+            expense_breakdown: expenseBreakdown,
+            expense_items: expenses
+          }
+        }, 200, env);
       }
     }
 
     if (method === 'POST' || method === 'PATCH') {
       let payload;
       try { payload = await request.json(); } catch { return jsonRes({ ok: false, error: 'Body JSON tidak valid.' }, 400, env); }
+
+      // --- BUAT ORDER BARU ---
       if (method === 'POST' && path === '/api/orders') {
-        const gasRes = await forwardPostToGAS(tenant, 'createOrder', payload, user);
-        return jsonRes(gasRes, gasRes.code || 201, env);
+        const custName = String(payload.customer_name || '').trim();
+        const custWa = normalizePhoneWA(payload.customer_wa);
+        const rawItems = Array.isArray(payload.items) ? payload.items : [];
+        if (!custName || custWa.length < 9 || rawItems.length === 0) {
+          return jsonRes({ ok: false, error: 'Data pelanggan dan item layanan wajib lengkap.' }, 400, env);
+        }
+
+        const { results: dbServices } = await env.DB.prepare('SELECT * FROM services WHERE tenant_id = ?').bind(tenantId).all();
+        const srvMap = new Map(dbServices.map((s) => [s.service_id, s]));
+
+        let subtotal = 0;
+        let maxHours = 24;
+        const finalItems = [];
+
+        for (const it of rawItems) {
+          const srv = srvMap.get(it.service_id);
+          const qty = Number(it.qty) || 0;
+          if (!srv || qty <= 0) continue;
+          const lineTotal = Math.round(qty * Number(srv.price));
+          subtotal += lineTotal;
+          if (Number(srv.duration_hours) > maxHours) maxHours = Number(srv.duration_hours);
+          finalItems.push({
+            service_id: srv.service_id,
+            name: srv.name,
+            unit: srv.unit,
+            price: Number(srv.price),
+            qty,
+            total: lineTotal
+          });
+        }
+
+        if (finalItems.length === 0) return jsonRes({ ok: false, error: 'Layanan tidak valid.' }, 400, env);
+
+        const discount = Math.max(0, Number(payload.discount) || 0);
+        const grandTotal = Math.max(0, subtotal - discount);
+        const paidAmount = Math.max(0, Number(payload.paid_amount) || 0);
+        const paymentStatus = paidAmount >= grandTotal ? 'LUNAS' : (paidAmount > 0 ? 'DP' : 'BELUM_LUNAS');
+        const paymentMethod = paidAmount === 0 ? 'BELUM_BAYAR' : (payload.payment_method || 'TUNAI');
+
+        const now = new Date();
+        const yymmdd = now.toISOString().slice(2, 10).replace(/-/g, '');
+        const prefix = `INV-${yymmdd}-`;
+        const countRow = await env.DB.prepare('SELECT COUNT(*) as cnt FROM orders WHERE tenant_id = ? AND order_id LIKE ?')
+          .bind(tenantId, `${prefix}%`)
+          .first();
+        const seq = String((Number(countRow?.cnt) || 0) + 1).padStart(3, '0');
+        const orderId = `${prefix}${seq}`;
+
+        const createdAt = now.toISOString();
+        const estDoneAt = new Date(now.getTime() + maxHours * 3600000).toISOString();
+        const custId = 'CUST-' + Date.now();
+
+        await env.DB.batch([
+          env.DB.prepare(
+            `INSERT INTO customers (customer_id, tenant_id, name, phone_wa, address)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(tenant_id, phone_wa) DO UPDATE SET name = excluded.name`
+          ).bind(custId, tenantId, custName, custWa, String(payload.customer_address || '')),
+          env.DB.prepare(
+            `INSERT INTO orders (
+              order_id, tenant_id, customer_name, customer_wa, customer_address, items_json,
+              subtotal, discount, grand_total, paid_amount, payment_method, payment_status,
+              laundry_status, rack_number, notes, created_at, est_done_at, created_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ANTRI', ?, ?, ?, ?, ?)`
+          ).bind(
+            orderId, tenantId, custName, custWa, String(payload.customer_address || ''), JSON.stringify(finalItems),
+            subtotal, discount, grandTotal, paidAmount, paymentMethod, paymentStatus,
+            String(payload.rack_number || ''), String(payload.notes || ''), createdAt, estDoneAt, user.username
+          )
+        ]);
+
+        const createdRow = await env.DB.prepare('SELECT * FROM orders WHERE tenant_id = ? AND order_id = ?')
+          .bind(tenantId, orderId)
+          .first();
+
+        return jsonRes({ ok: true, code: 201, data: formatOrderRow(createdRow) }, 201, env);
       }
+
+      // --- UPDATE STATUS / PELUNASAN ORDER ---
       if (method === 'PATCH' && path === '/api/orders') {
-        const gasRes = await forwardPostToGAS(tenant, 'updateOrder', payload, user);
-        return jsonRes(gasRes, gasRes.code || 200, env);
+        const orderId = String(payload.order_id || '').trim();
+        const existing = await env.DB.prepare('SELECT * FROM orders WHERE tenant_id = ? AND order_id = ?')
+          .bind(tenantId, orderId)
+          .first();
+        if (!existing) return jsonRes({ ok: false, error: 'Nota tidak ditemukan.' }, 404, env);
+
+        const laundryStatus = payload.laundry_status || existing.laundry_status;
+        const rackNumber = payload.rack_number !== undefined ? String(payload.rack_number) : existing.rack_number;
+        const paidAmount = payload.paid_amount !== undefined ? Math.max(0, Number(payload.paid_amount)) : Number(existing.paid_amount);
+        const paymentMethod = payload.payment_method || existing.payment_method;
+        const notes = payload.notes !== undefined ? String(payload.notes) : existing.notes;
+        const grandTotal = Number(existing.grand_total) || 0;
+        const paymentStatus = paidAmount >= grandTotal ? 'LUNAS' : (paidAmount > 0 ? 'DP' : 'BELUM_LUNAS');
+
+        await env.DB.prepare(
+          `UPDATE orders SET laundry_status = ?, rack_number = ?, paid_amount = ?, payment_method = ?, payment_status = ?, notes = ?
+           WHERE tenant_id = ? AND order_id = ?`
+        ).bind(laundryStatus, rackNumber, paidAmount, paymentMethod, paymentStatus, notes, tenantId, orderId).run();
+
+        const updatedRow = await env.DB.prepare('SELECT * FROM orders WHERE tenant_id = ? AND order_id = ?')
+          .bind(tenantId, orderId)
+          .first();
+
+        return jsonRes({ ok: true, code: 200, data: formatOrderRow(updatedRow) }, 200, env);
       }
+
+      // --- TAMBAH PENGELUARAN ---
       if (method === 'POST' && path === '/api/expenses') {
-        const gasRes = await forwardPostToGAS(tenant, 'addExpense', payload, user);
-        return jsonRes(gasRes, gasRes.code || 201, env);
+        const amount = Number(payload.amount) || 0;
+        const description = String(payload.description || '').trim();
+        if (amount <= 0 || !description) return jsonRes({ ok: false, error: 'Keterangan dan nominal wajib diisi.' }, 400, env);
+
+        const expId = 'EXP-' + Date.now();
+        await env.DB.prepare(
+          'INSERT INTO expenses (expense_id, tenant_id, category, description, amount, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        ).bind(expId, tenantId, String(payload.category || 'Lain-lain'), description, amount, new Date().toISOString(), user.username).run();
+
+        return jsonRes({ ok: true, code: 201, data: { expense_id: expId } }, 201, env);
       }
+
+      // --- SIMPAN LAYANAN ---
       if (method === 'POST' && path === '/api/services') {
         const denied = requireOwner();
         if (denied) return denied;
-        const gasRes = await forwardPostToGAS(tenant, 'saveService', payload, user);
-        if (gasRes.ok) ctx.waitUntil(caches.default.delete(buildCacheKey(tenant.id, 'services')));
-        return jsonRes(gasRes, gasRes.code || 200, env);
+
+        const name = String(payload.name || '').trim();
+        const price = Number(payload.price) || 0;
+        if (!name || price <= 0) return jsonRes({ ok: false, error: 'Nama layanan dan harga wajib diisi.' }, 400, env);
+
+        const serviceId = payload.service_id || ('SRV-' + Date.now());
+        const isActive = payload.is_active === false || String(payload.is_active).toUpperCase() === 'FALSE' ? 0 : 1;
+
+        await env.DB.prepare(
+          `INSERT INTO services (service_id, tenant_id, name, category, unit, price, duration_hours, is_active)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(service_id) DO UPDATE SET
+             name = excluded.name, category = excluded.category, unit = excluded.unit,
+             price = excluded.price, duration_hours = excluded.duration_hours, is_active = excluded.is_active`
+        ).bind(
+          serviceId, tenantId, name, String(payload.category || 'Kiloan'),
+          String(payload.unit || 'kg'), price, Number(payload.duration_hours) || 48, isActive
+        ).run();
+
+        return jsonRes({ ok: true, code: 200, data: { service_id: serviceId } }, 200, env);
       }
+
+      // --- SIMPAN PENGATURAN TOKO ---
       if (method === 'POST' && path === '/api/settings') {
         const denied = requireOwner();
         if (denied) return denied;
-        const gasRes = await forwardPostToGAS(tenant, 'saveSettings', payload, user);
-        if (gasRes.ok) ctx.waitUntil(caches.default.delete(buildCacheKey(tenant.id, 'settings')));
-        return jsonRes(gasRes, gasRes.code || 200, env);
+
+        const data = {
+          shop_name: String(payload.shop_name || 'LaundryPOS'),
+          shop_address: String(payload.shop_address || ''),
+          shop_wa: normalizePhoneWA(payload.shop_wa),
+          receipt_footer: String(payload.receipt_footer || '')
+        };
+
+        await env.DB.prepare(
+          `INSERT INTO settings (tenant_id, shop_name, shop_address, shop_wa, receipt_footer)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(tenant_id) DO UPDATE SET
+             shop_name = excluded.shop_name, shop_address = excluded.shop_address,
+             shop_wa = excluded.shop_wa, receipt_footer = excluded.receipt_footer`
+        ).bind(tenantId, data.shop_name, data.shop_address, data.shop_wa, data.receipt_footer).run();
+
+        return jsonRes({ ok: true, code: 200, data }, 200, env);
       }
+
+      // --- BUAT AKUN STAF BARU ---
       if (method === 'POST' && path === '/api/users') {
         const denied = requireOwner();
         if (denied) return denied;
-        const gasRes = await forwardPostToGAS(tenant, 'createUser', payload, user);
-        return jsonRes(gasRes, gasRes.code || 201, env);
+
+        const username = String(payload.username || '').trim();
+        const password = String(payload.password || '');
+        const fullName = String(payload.full_name || '').trim();
+        const role = String(payload.role || 'KASIR').toUpperCase() === 'OWNER' ? 'OWNER' : 'KASIR';
+
+        if (!username || !fullName || password.length < 6) {
+          return jsonRes({ ok: false, error: 'Nama, username, dan password minimal 6 karakter wajib diisi.' }, 400, env);
+        }
+
+        const hash = await hashSHA256(password);
+        const userId = 'USR-' + Date.now();
+
+        try {
+          await env.DB.prepare(
+            'INSERT INTO users (user_id, tenant_id, username, password_hash, full_name, role, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)'
+          ).bind(userId, tenantId, username, hash, fullName, role).run();
+        } catch {
+          return jsonRes({ ok: false, error: 'Username sudah terdaftar di outlet ini.' }, 409, env);
+        }
+
+        return jsonRes({ ok: true, code: 201, data: { user_id: userId, username } }, 201, env);
       }
+
+      // --- GANTI SANDI AKUN STAF ---
       if (method === 'POST' && path === '/api/users/reset-password') {
         const denied = requireOwner();
         if (denied) return denied;
-        const gasRes = await forwardPostToGAS(tenant, 'resetPassword', payload, user);
-        return jsonRes(gasRes, gasRes.code || 200, env);
+
+        const username = String(payload.username || '').trim();
+        const newPassword = String(payload.new_password || '');
+        if (!username || newPassword.length < 6) {
+          return jsonRes({ ok: false, error: 'Password baru minimal 6 karakter.' }, 400, env);
+        }
+
+        const hash = await hashSHA256(newPassword);
+        const res = await env.DB.prepare('UPDATE users SET password_hash = ? WHERE tenant_id = ? AND lower(username) = lower(?)')
+          .bind(hash, tenantId, username)
+          .run();
+
+        if (!res.meta || res.meta.changes === 0) return jsonRes({ ok: false, error: 'Akun tidak ditemukan.' }, 404, env);
+        return jsonRes({ ok: true, code: 200, data: { updated: true } }, 200, env);
       }
+
+      // --- HAPUS AKUN STAF ---
       if (method === 'POST' && path === '/api/users/delete') {
         const denied = requireOwner();
         if (denied) return denied;
-        const gasRes = await forwardPostToGAS(tenant, 'deleteUser', payload, user);
-        return jsonRes(gasRes, gasRes.code || 200, env);
+
+        const username = String(payload.username || '').trim();
+        if (!username) return jsonRes({ ok: false, error: 'Username wajib diisi.' }, 400, env);
+        if (username.toLowerCase() === String(user.username).toLowerCase()) {
+          return jsonRes({ ok: false, error: 'Akun yang sedang dipakai login tidak dapat dihapus.' }, 400, env);
+        }
+
+        const target = await env.DB.prepare('SELECT role FROM users WHERE tenant_id = ? AND lower(username) = lower(?)')
+          .bind(tenantId, username)
+          .first();
+        if (!target) return jsonRes({ ok: false, error: 'Akun staf tidak ditemukan.' }, 404, env);
+
+        if (target.role === 'OWNER') {
+          const owners = await env.DB.prepare("SELECT COUNT(*) as cnt FROM users WHERE tenant_id = ? AND role = 'OWNER'")
+            .bind(tenantId)
+            .first();
+          if ((Number(owners?.cnt) || 0) <= 1) {
+            return jsonRes({ ok: false, error: 'Minimal harus tersisa 1 akun Owner.' }, 400, env);
+          }
+        }
+
+        await env.DB.prepare('DELETE FROM users WHERE tenant_id = ? AND lower(username) = lower(?)')
+          .bind(tenantId, username)
+          .run();
+
+        return jsonRes({ ok: true, code: 200, data: { deleted: true } }, 200, env);
       }
     }
+
     return jsonRes({ ok: false, error: 'Route tidak didukung.' }, 404, env);
   } catch (err) {
-    return jsonRes({ ok: false, error: 'Gateway Error: ' + err.message }, 500, env);
+    return jsonRes({ ok: false, error: 'Database Error: ' + err.message }, 500, env);
   }
 }
