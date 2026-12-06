@@ -167,6 +167,226 @@ export async function handleGatewayRequest(request, env) {
 
   if (!path.startsWith('/api/')) return jsonRes({ ok: false, error: 'Endpoint tidak ditemukan.' }, 404, env);
 
+  // =========================================================
+  // PORTAL RAHASIA SUPER ADMIN (LINTAS OUTLET)
+  // =========================================================
+  if (path.startsWith('/api/super/')) {
+    if (method === 'POST' && path === '/api/super/login') {
+      let payload;
+      try { payload = await request.json(); } catch { return jsonRes({ ok: false, error: 'Format JSON tidak valid.' }, 400, env); }
+
+      const masterKey = String(env.SUPER_ADMIN_KEY || '').trim();
+      if (!masterKey) {
+        return jsonRes({ ok: false, error: 'Variabel SUPER_ADMIN_KEY belum diatur di Cloudflare Pages.' }, 500, env);
+      }
+
+      const inputKey = String(payload.secret_key || '').trim();
+      if (!inputKey || inputKey !== masterKey) {
+        return jsonRes({ ok: false, error: 'Kunci rahasia Super Admin salah.' }, 401, env);
+      }
+
+      const superToken = await signJWT({ role: 'SUPER_ADMIN', is_super: true }, env.JWT_SECRET, 43200);
+      return jsonRes({ ok: true, code: 200, data: { token: superToken } }, 200, env);
+    }
+
+    const superAuth = request.headers.get('Authorization') || '';
+    const sToken = superAuth.startsWith('Bearer ') ? superAuth.slice(7).trim() : '';
+    const superAdmin = await verifyJWT(sToken, env.JWT_SECRET);
+    if (!superAdmin || !superAdmin.is_super || superAdmin.role !== 'SUPER_ADMIN') {
+      return jsonRes({ ok: false, error: 'Sesi Super Admin habis atau tidak sah.' }, 401, env);
+    }
+
+    try {
+      // 1. Muat Semua Daftar Outlet & Pengguna Aplikasi
+      if (method === 'GET' && path === '/api/super/overview') {
+        const [tenantRes, userRes] = await env.DB.batch([
+          env.DB.prepare(
+            `SELECT
+              t.tenant_id,
+              t.status,
+              t.expired_at,
+              COALESCE(s.shop_name, t.tenant_id) AS shop_name,
+              COALESCE(s.shop_wa, '') AS shop_wa,
+              COALESCE(s.shop_address, '') AS shop_address,
+              (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.tenant_id) AS user_count,
+              (SELECT COUNT(*) FROM orders o WHERE o.tenant_id = t.tenant_id) AS order_count
+            FROM tenants t
+            LEFT JOIN settings s ON t.tenant_id = s.tenant_id
+            ORDER BY t.tenant_id ASC`
+          ),
+          env.DB.prepare(
+            `SELECT
+              u.user_id,
+              u.tenant_id,
+              u.username,
+              u.full_name,
+              u.role,
+              u.is_active,
+              COALESCE(s.shop_name, u.tenant_id) AS shop_name
+            FROM users u
+            LEFT JOIN settings s ON u.tenant_id = s.tenant_id
+            ORDER BY u.tenant_id ASC, u.role DESC, u.full_name ASC`
+          )
+        ]);
+
+        const tenants = tenantRes.results || [];
+        const users = (userRes.results || []).map((u) => ({ ...u, is_active: Boolean(u.is_active) }));
+        return jsonRes({ ok: true, code: 200, data: { tenants, users } }, 200, env);
+      }
+
+      // 2. Daftarkan Outlet Baru + Akun Owner + Layanan Awal
+      if (method === 'POST' && path === '/api/super/tenants') {
+        let payload;
+        try { payload = await request.json(); } catch { return jsonRes({ ok: false, error: 'Body JSON tidak valid.' }, 400, env); }
+
+        const newTenantId = String(payload.tenant_id || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+        const shopName = String(payload.shop_name || '').trim();
+        const shopWa = normalizePhoneWA(payload.shop_wa);
+        const shopAddress = String(payload.shop_address || '').trim();
+        const ownerName = String(payload.owner_name || '').trim();
+        const ownerUsername = String(payload.owner_username || '').trim();
+        const ownerPassword = String(payload.owner_password || '');
+        const validDays = Math.max(1, Number(payload.valid_days) || 30);
+
+        if (newTenantId.length < 3 || !shopName || !ownerName || !ownerUsername || ownerPassword.length < 6) {
+          return jsonRes({ ok: false, error: 'Kode outlet (min. 3 karakter), nama usaha, data owner, dan sandi (min. 6 karakter) wajib diisi.' }, 400, env);
+        }
+
+        const exists = await env.DB.prepare('SELECT tenant_id FROM tenants WHERE tenant_id = ?').bind(newTenantId).first();
+        if (exists) {
+          return jsonRes({ ok: false, error: `Kode outlet "${newTenantId}" sudah terdaftar.` }, 409, env);
+        }
+
+        const expiredDate = new Date(Date.now() + validDays * 86400000).toISOString().slice(0, 10);
+        const passHash = await hashSHA256(ownerPassword);
+        const nowId = Date.now();
+
+        await env.DB.batch([
+          env.DB.prepare('INSERT INTO tenants (tenant_id, status, expired_at) VALUES (?, ?, ?)')
+            .bind(newTenantId, 'active', expiredDate),
+          env.DB.prepare('INSERT INTO settings (tenant_id, shop_name, shop_address, shop_wa, receipt_footer) VALUES (?, ?, ?, ?, ?)')
+            .bind(newTenantId, shopName, shopAddress, shopWa, 'Terima kasih telah mencuci di tempat kami!'),
+          env.DB.prepare('INSERT INTO users (user_id, tenant_id, username, password_hash, full_name, role, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)')
+            .bind(`USR-${nowId}`, newTenantId, ownerUsername, passHash, ownerName, 'OWNER'),
+          env.DB.prepare('INSERT INTO services (service_id, tenant_id, name, category, unit, price, duration_hours, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, 1)')
+            .bind(`SRV-${nowId}-1`, newTenantId, 'Cuci Komplit (Cuci + Setrika)', 'Kiloan', 'kg', 7000, 48),
+          env.DB.prepare('INSERT INTO services (service_id, tenant_id, name, category, unit, price, duration_hours, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, 1)')
+            .bind(`SRV-${nowId}-2`, newTenantId, 'Setrika Saja', 'Kiloan', 'kg', 5000, 24),
+          env.DB.prepare('INSERT INTO services (service_id, tenant_id, name, category, unit, price, duration_hours, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, 1)')
+            .bind(`SRV-${nowId}-3`, newTenantId, 'Cuci Express Kilat', 'Express', 'kg', 12000, 6)
+        ]);
+
+        return jsonRes({ ok: true, code: 201, data: { tenant_id: newTenantId, expired_at: expiredDate } }, 201, env);
+      }
+
+      // 3. Perbarui Status / Masa Berlaku / Nama Outlet
+      if (method === 'PATCH' && path === '/api/super/tenants') {
+        let payload;
+        try { payload = await request.json(); } catch { return jsonRes({ ok: false, error: 'Body JSON tidak valid.' }, 400, env); }
+
+        const targetTenant = String(payload.tenant_id || '').trim().toLowerCase();
+        const status = payload.status === 'suspended' ? 'suspended' : 'active';
+        const expiredAt = String(payload.expired_at || '').trim();
+        const shopName = String(payload.shop_name || '').trim();
+
+        if (!targetTenant) return jsonRes({ ok: false, error: 'Kode outlet wajib diisi.' }, 400, env);
+
+        await env.DB.prepare('UPDATE tenants SET status = ?, expired_at = ? WHERE tenant_id = ?')
+          .bind(status, expiredAt || null, targetTenant)
+          .run();
+
+        if (shopName) {
+          await env.DB.prepare('UPDATE settings SET shop_name = ? WHERE tenant_id = ?')
+            .bind(shopName, targetTenant)
+            .run();
+        }
+
+        return jsonRes({ ok: true, code: 200, data: { updated: true } }, 200, env);
+      }
+
+      // 4. Hapus Outlet Beserta Seluruh Datanya
+      if (method === 'POST' && path === '/api/super/tenants/delete') {
+        let payload;
+        try { payload = await request.json(); } catch { return jsonRes({ ok: false, error: 'Body JSON tidak valid.' }, 400, env); }
+
+        const targetTenant = String(payload.tenant_id || '').trim().toLowerCase();
+        if (!targetTenant) return jsonRes({ ok: false, error: 'Kode outlet wajib diisi.' }, 400, env);
+
+        try {
+          await env.DB.prepare('DELETE FROM promos WHERE tenant_id = ?').bind(targetTenant).run();
+        } catch {}
+
+        await env.DB.batch([
+          env.DB.prepare('DELETE FROM orders WHERE tenant_id = ?').bind(targetTenant),
+          env.DB.prepare('DELETE FROM expenses WHERE tenant_id = ?').bind(targetTenant),
+          env.DB.prepare('DELETE FROM customers WHERE tenant_id = ?').bind(targetTenant),
+          env.DB.prepare('DELETE FROM services WHERE tenant_id = ?').bind(targetTenant),
+          env.DB.prepare('DELETE FROM users WHERE tenant_id = ?').bind(targetTenant),
+          env.DB.prepare('DELETE FROM settings WHERE tenant_id = ?').bind(targetTenant),
+          env.DB.prepare('DELETE FROM tenants WHERE tenant_id = ?').bind(targetTenant)
+        ]);
+
+        return jsonRes({ ok: true, code: 200, data: { deleted: true } }, 200, env);
+      }
+
+      // 5. Tambah Akun Pengguna pada Outlet Tertentu
+      if (method === 'POST' && path === '/api/super/users') {
+        let payload;
+        try { payload = await request.json(); } catch { return jsonRes({ ok: false, error: 'Body JSON tidak valid.' }, 400, env); }
+
+        const targetTenant = String(payload.tenant_id || '').trim().toLowerCase();
+        const fullName = String(payload.full_name || '').trim();
+        const username = String(payload.username || '').trim();
+        const password = String(payload.password || '');
+        const role = String(payload.role || 'OWNER').toUpperCase() === 'KASIR' ? 'KASIR' : 'OWNER';
+
+        if (!targetTenant || !fullName || !username || password.length < 6) {
+          return jsonRes({ ok: false, error: 'Outlet, nama lengkap, username, dan password (min. 6 karakter) wajib diisi.' }, 400, env);
+        }
+
+        const hash = await hashSHA256(password);
+        const userId = 'USR-' + Date.now();
+
+        try {
+          await env.DB.prepare(
+            'INSERT INTO users (user_id, tenant_id, username, password_hash, full_name, role, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)'
+          ).bind(userId, targetTenant, username, hash, fullName, role).run();
+        } catch {
+          return jsonRes({ ok: false, error: 'Username sudah terdaftar pada outlet tersebut.' }, 409, env);
+        }
+
+        return jsonRes({ ok: true, code: 201, data: { user_id: userId } }, 201, env);
+      }
+
+      // 6. Reset Sandi / Ubah Status Aktif Pengguna Lintas Outlet
+      if (method === 'PATCH' && path === '/api/super/users') {
+        let payload;
+        try { payload = await request.json(); } catch { return jsonRes({ ok: false, error: 'Body JSON tidak valid.' }, 400, env); }
+
+        const userId = String(payload.user_id || '').trim();
+        if (!userId) return jsonRes({ ok: false, error: 'ID pengguna wajib diisi.' }, 400, env);
+
+        if (payload.new_password !== undefined && String(payload.new_password).length > 0) {
+          const newPass = String(payload.new_password);
+          if (newPass.length < 6) return jsonRes({ ok: false, error: 'Password baru minimal 6 karakter.' }, 400, env);
+          const hash = await hashSHA256(newPass);
+          await env.DB.prepare('UPDATE users SET password_hash = ? WHERE user_id = ?').bind(hash, userId).run();
+        }
+
+        if (payload.is_active !== undefined) {
+          const activeFlag = payload.is_active ? 1 : 0;
+          await env.DB.prepare('UPDATE users SET is_active = ? WHERE user_id = ?').bind(activeFlag, userId).run();
+        }
+
+        return jsonRes({ ok: true, code: 200, data: { updated: true } }, 200, env);
+      }
+
+      return jsonRes({ ok: false, error: 'Endpoint Super Admin tidak ditemukan.' }, 404, env);
+    } catch (err) {
+      return jsonRes({ ok: false, error: 'Super Admin DB Error: ' + err.message }, 500, env);
+    }
+  }
+
   const headerTenant = request.headers.get('X-Tenant-ID');
   const { tenantId, error: tenantErr, status: tenantStatus } = await resolveTenant(headerTenant, env);
   if (tenantErr) return jsonRes({ ok: false, error: tenantErr }, tenantStatus, env);
