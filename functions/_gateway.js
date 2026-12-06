@@ -104,6 +104,7 @@ function formatOrderRow(row) {
     laundry_status: row.laundry_status,
     rack_number: row.rack_number || '',
     notes: row.notes || '',
+    photo_data: row.photo_data || '',
     created_at: row.created_at,
     est_done_at: row.est_done_at
   };
@@ -157,6 +158,7 @@ export async function handleGatewayRequest(request, env) {
         rack_number: order.rack_number,
         est_done_at: order.est_done_at,
         grand_total: order.grand_total,
+        photo_data: order.photo_data,
         items: order.items
       }
     }, 200, env);
@@ -200,7 +202,7 @@ export async function handleGatewayRequest(request, env) {
     return jsonRes({ ok: true, code: 200, data: { token, user: userObj } }, 200, env);
   }
 
-  // --- VERIFIKASI JWT UNTUK SEMUA ENDPOINT TERPROTEKSI ---
+  // --- VERIFIKASI JWT ---
   const authHeader = request.headers.get('Authorization') || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   const user = await verifyJWT(token, env.JWT_SECRET);
@@ -329,13 +331,18 @@ export async function handleGatewayRequest(request, env) {
       let payload;
       try { payload = await request.json(); } catch { return jsonRes({ ok: false, error: 'Body JSON tidak valid.' }, 400, env); }
 
-      // --- BUAT ORDER BARU ---
+      // --- BUAT ORDER BARU + FOTO CUCIAN ---
       if (method === 'POST' && path === '/api/orders') {
         const custName = String(payload.customer_name || '').trim();
         const custWa = normalizePhoneWA(payload.customer_wa);
         const rawItems = Array.isArray(payload.items) ? payload.items : [];
         if (!custName || custWa.length < 9 || rawItems.length === 0) {
           return jsonRes({ ok: false, error: 'Data pelanggan dan item layanan wajib lengkap.' }, 400, env);
+        }
+
+        const photoData = String(payload.photo_data || '');
+        if (photoData.length > 650000) {
+          return jsonRes({ ok: false, error: 'Ukuran foto cucian terlalu besar setelah kompresi.' }, 400, env);
         }
 
         const { results: dbServices } = await env.DB.prepare('SELECT * FROM services WHERE tenant_id = ?').bind(tenantId).all();
@@ -393,12 +400,12 @@ export async function handleGatewayRequest(request, env) {
             `INSERT INTO orders (
               order_id, tenant_id, customer_name, customer_wa, customer_address, items_json,
               subtotal, discount, grand_total, paid_amount, payment_method, payment_status,
-              laundry_status, rack_number, notes, created_at, est_done_at, created_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ANTRI', ?, ?, ?, ?, ?)`
+              laundry_status, rack_number, notes, photo_data, created_at, est_done_at, created_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ANTRI', ?, ?, ?, ?, ?, ?)`
           ).bind(
             orderId, tenantId, custName, custWa, String(payload.customer_address || ''), JSON.stringify(finalItems),
             subtotal, discount, grandTotal, paidAmount, paymentMethod, paymentStatus,
-            String(payload.rack_number || ''), String(payload.notes || ''), createdAt, estDoneAt, user.username
+            String(payload.rack_number || ''), String(payload.notes || ''), photoData, createdAt, estDoneAt, user.username
           )
         ]);
 
