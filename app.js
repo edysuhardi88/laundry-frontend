@@ -19,6 +19,7 @@ function laundryApp() {
 
     // Master Data
     services: [],
+    promos: [],
     settings: {},
     orders: [],
     customers: [],
@@ -30,7 +31,10 @@ function laundryApp() {
       customer_wa: '',
       customer_address: '',
       cart: [],
-      discount: 0,
+      discount_type: 'FIXED', // FIXED | PERCENT
+      discount_input: 0,
+      promo_code_input: '',
+      applied_promo: null,
       paid_amount: 0,
       payment_method: 'TUNAI',
       rack_number: '',
@@ -105,6 +109,7 @@ function laundryApp() {
     // State Kelola (Owner)
     adminTab: 'services',
     serviceForm: { service_id: '', name: '', category: 'Kiloan', unit: 'kg', price: '', duration_hours: 48, is_active: true },
+    promoForm: { promo_id: '', code: '', name: '', discount_type: 'PERCENT', discount_value: '', min_subtotal: 0, max_discount: 0, is_active: true },
     userForm: { username: '', password: '', role: 'KASIR', full_name: '' },
     settingsForm: { shop_name: '', shop_address: '', shop_wa: '', receipt_footer: '' },
 
@@ -221,6 +226,7 @@ function laundryApp() {
         this.settings = boot.settings || {};
         this.settingsForm = { ...this.settings };
         this.orders = boot.orders || [];
+        this.promos = boot.promos || [];
 
         const firstActive = this.services.find((s) => s.is_active === true || String(s.is_active).toUpperCase() === 'TRUE');
         if (firstActive) this.pos.selectedServiceId = firstActive.service_id;
@@ -324,6 +330,50 @@ function laundryApp() {
       }
     },
 
+    get activePromos() {
+      return (this.promos || []).filter((p) => p.is_active === true || String(p.is_active).toUpperCase() === 'TRUE');
+    },
+
+    syncPosPaidAmount() {
+      this.pos.paid_amount = this.pos.payment_method === 'BELUM_BAYAR' ? 0 : this.posGrandTotal;
+    },
+
+    setDiscountType(type) {
+      this.pos.discount_type = type;
+      this.pos.discount_input = 0;
+      this.syncPosPaidAmount();
+    },
+
+    applyPromoCode(codeOverride = '') {
+      const rawCode = String(codeOverride || this.pos.promo_code_input || '').trim().toUpperCase();
+      if (!rawCode) {
+        this.removeAppliedPromo();
+        return;
+      }
+
+      const found = this.activePromos.find((p) => String(p.code).toUpperCase() === rawCode);
+      if (!found) {
+        return this.notify(`Kode promo "${rawCode}" tidak ditemukan atau tidak aktif`, 'error');
+      }
+
+      this.pos.applied_promo = { ...found };
+      this.pos.promo_code_input = found.code;
+      this.pos.discount_input = 0;
+      this.syncPosPaidAmount();
+
+      if (this.posSubtotal > 0 && this.posSubtotal < Number(found.min_subtotal || 0)) {
+        this.notify(`Promo ${found.code} dipilih, minimal transaksi Rp ${this.formatNum(found.min_subtotal)}`, 'error');
+      } else {
+        this.notify(`Promo ${found.code} (${found.name}) diterapkan`);
+      }
+    },
+
+    removeAppliedPromo() {
+      this.pos.applied_promo = null;
+      this.pos.promo_code_input = '';
+      this.syncPosPaidAmount();
+    },
+
     addToCart() {
       const srv = this.services.find((s) => s.service_id === this.pos.selectedServiceId);
       const qty = parseFloat(this.pos.qty);
@@ -346,21 +396,56 @@ function laundryApp() {
         });
       }
       this.pos.qty = 1;
-      this.pos.paid_amount = this.pos.payment_method === 'BELUM_BAYAR' ? 0 : this.posGrandTotal;
+      this.syncPosPaidAmount();
     },
 
     removeFromCart(idx) {
       this.pos.cart.splice(idx, 1);
-      this.pos.paid_amount = this.pos.payment_method === 'BELUM_BAYAR' ? 0 : this.posGrandTotal;
+      this.syncPosPaidAmount();
     },
 
     get posSubtotal() {
       return this.pos.cart.reduce((sum, item) => sum + item.total, 0);
     },
 
+    get posDiscountAmount() {
+      const sub = this.posSubtotal;
+      if (sub <= 0) return 0;
+
+      if (this.pos.applied_promo) {
+        const p = this.pos.applied_promo;
+        const minSub = Number(p.min_subtotal) || 0;
+        if (sub < minSub) return 0;
+
+        if (p.discount_type === 'PERCENT') {
+          let calc = Math.round(sub * ((Number(p.discount_value) || 0) / 100));
+          const maxDisc = Number(p.max_discount) || 0;
+          if (maxDisc > 0 && calc > maxDisc) calc = maxDisc;
+          return Math.min(sub, Math.max(0, calc));
+        }
+        return Math.min(sub, Math.max(0, Number(p.discount_value) || 0));
+      }
+
+      const rawInput = Math.max(0, Number(this.pos.discount_input) || 0);
+      if (this.pos.discount_type === 'PERCENT') {
+        const pct = Math.min(100, rawInput);
+        return Math.min(sub, Math.round(sub * (pct / 100)));
+      }
+      return Math.min(sub, rawInput);
+    },
+
+    get posPromoWarning() {
+      const p = this.pos.applied_promo;
+      if (!p) return '';
+      const minSub = Number(p.min_subtotal) || 0;
+      if (this.posSubtotal < minSub) {
+        return `Minimal transaksi Rp ${this.formatNum(minSub)} agar promo aktif`;
+      }
+      return '';
+    },
+
     get posGrandTotal() {
-      const disc = Math.max(0, Number(this.pos.discount) || 0);
-      return Math.max(0, this.posSubtotal - disc);
+      return Math.max(0, this.posSubtotal - this.posDiscountAmount);
     },
 
     get posChange() {
@@ -373,9 +458,13 @@ function laundryApp() {
       if (!this.pos.customer_name.trim() || this.pos.customer_wa.trim().length < 9) {
         return this.notify('Nama dan nomor WhatsApp pelanggan wajib diisi', 'error');
       }
+      if (this.pos.applied_promo && this.posPromoWarning) {
+        return this.notify(this.posPromoWarning, 'error');
+      }
 
       const finalPaid = this.pos.payment_method === 'BELUM_BAYAR' ? 0 : (Number(this.pos.paid_amount) || 0);
       const finalMethod = finalPaid === 0 ? 'BELUM_BAYAR' : this.pos.payment_method;
+      const validPromoCode = (this.pos.applied_promo && this.posDiscountAmount > 0) ? this.pos.applied_promo.code : '';
 
       this.loading = true;
       try {
@@ -386,7 +475,8 @@ function laundryApp() {
             customer_wa: this.pos.customer_wa,
             customer_address: this.pos.customer_address,
             items: this.pos.cart.map((c) => ({ service_id: c.service_id, qty: c.qty })),
-            discount: Number(this.pos.discount) || 0,
+            discount: this.posDiscountAmount,
+            promo_code: validPromoCode,
             paid_amount: finalPaid,
             payment_method: finalMethod,
             rack_number: this.pos.rack_number,
@@ -402,7 +492,10 @@ function laundryApp() {
         this.pos.customer_wa = '';
         this.pos.customer_address = '';
         this.pos.cart = [];
-        this.pos.discount = 0;
+        this.pos.discount_type = 'FIXED';
+        this.pos.discount_input = 0;
+        this.pos.promo_code_input = '';
+        this.pos.applied_promo = null;
         this.pos.paid_amount = 0;
         this.pos.payment_method = 'TUNAI';
         this.pos.rack_number = '';
@@ -579,7 +672,9 @@ function laundryApp() {
         itemLines,
         line,
         row('Subtotal', `Rp${this.formatNum(order.subtotal)}`),
-        Number(order.discount) > 0 ? row('Diskon', `-Rp${this.formatNum(order.discount)}`) : null,
+        Number(order.discount) > 0
+          ? row(order.promo_code ? `Diskon (${order.promo_code})` : 'Diskon', `-Rp${this.formatNum(order.discount)}`)
+          : null,
         row('TOTAL', `Rp${this.formatNum(grand)}`),
         isUnpaid
           ? row('Bayar', 'BELUM BAYAR')
@@ -642,6 +737,10 @@ function laundryApp() {
         `*Rincian Layanan:*`,
         items,
         ``,
+        Number(order.discount) > 0
+          ? `Diskon${order.promo_code ? ' (' + order.promo_code + ')' : ''}: -Rp${this.formatNum(order.discount)}`
+          : null,
+        `Total: *Rp${this.formatNum(order.grand_total)}*`,
         `Total: *Rp${this.formatNum(order.grand_total)}*`,
         `Status Bayar: *${order.payment_status}* ${sisa > 0 ? `(Sisa: Rp${this.formatNum(sisa)})` : ''}`,
         ``,
@@ -1114,6 +1213,88 @@ function laundryApp() {
         this.services = await this.apiFetch('/api/services');
         this.resetServiceForm();
         this.notify('Layanan berhasil disimpan');
+      } catch (err) {
+        this.notify(err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    // --- KELOLA PROMO DISKON (OWNER) ---
+    async loadPromos() {
+      this.loading = true;
+      try {
+        this.promos = await this.apiFetch('/api/promos');
+      } catch (err) {
+        this.notify(err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    editPromoItem(p) {
+      this.promoForm = {
+        promo_id: p.promo_id,
+        code: p.code,
+        name: p.name,
+        discount_type: p.discount_type || 'PERCENT',
+        discount_value: p.discount_value,
+        min_subtotal: Number(p.min_subtotal) || 0,
+        max_discount: Number(p.max_discount) || 0,
+        is_active: Boolean(p.is_active)
+      };
+    },
+
+    resetPromoForm() {
+      this.promoForm = { promo_id: '', code: '', name: '', discount_type: 'PERCENT', discount_value: '', min_subtotal: 0, max_discount: 0, is_active: true };
+    },
+
+    async savePromo() {
+      if (!this.promoForm.code.trim() || !this.promoForm.name.trim() || Number(this.promoForm.discount_value) <= 0) {
+        return this.notify('Lengkapi kode promo, nama promo, dan nilai diskon', 'error');
+      }
+      this.loading = true;
+      try {
+        await this.apiFetch('/api/promos', {
+          method: 'POST',
+          body: JSON.stringify(this.promoForm)
+        });
+        this.promos = await this.apiFetch('/api/promos');
+        this.resetPromoForm();
+        this.notify('Promo diskon berhasil disimpan');
+      } catch (err) {
+        this.notify(err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    async togglePromoStatus(p) {
+      this.loading = true;
+      try {
+        await this.apiFetch('/api/promos', {
+          method: 'POST',
+          body: JSON.stringify({ ...p, is_active: !p.is_active })
+        });
+        this.promos = await this.apiFetch('/api/promos');
+        this.notify(`Promo ${p.code} ${!p.is_active ? 'diaktifkan' : 'dinonaktifkan'}`);
+      } catch (err) {
+        this.notify(err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    async deletePromo(p) {
+      if (!confirm(`Hapus promo "${p.code} - ${p.name}" secara permanen?`)) return;
+      this.loading = true;
+      try {
+        await this.apiFetch('/api/promos/delete', {
+          method: 'POST',
+          body: JSON.stringify({ promo_id: p.promo_id })
+        });
+        this.promos = this.promos.filter((item) => item.promo_id !== p.promo_id);
+        this.notify(`Promo ${p.code} berhasil dihapus`);
       } catch (err) {
         this.notify(err.message, 'error');
       } finally {
