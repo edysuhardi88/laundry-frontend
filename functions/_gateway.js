@@ -97,6 +97,7 @@ function formatOrderRow(row) {
     items,
     subtotal: Number(row.subtotal) || 0,
     discount: Number(row.discount) || 0,
+    promo_code: row.promo_code || '',
     grand_total: Number(row.grand_total) || 0,
     paid_amount: Number(row.paid_amount) || 0,
     payment_method: row.payment_method,
@@ -214,17 +215,26 @@ export async function handleGatewayRequest(request, env) {
   try {
     if (method === 'GET') {
       if (path === '/api/bootstrap') {
-        const [srvRes, cfgRow, ordRes] = await env.DB.batch([
+        const [srvRes, cfgRow, ordRes, prmRes] = await env.DB.batch([
           env.DB.prepare('SELECT * FROM services WHERE tenant_id = ? ORDER BY name ASC').bind(tenantId),
           env.DB.prepare('SELECT * FROM settings WHERE tenant_id = ?').bind(tenantId),
-          env.DB.prepare('SELECT * FROM orders WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 150').bind(tenantId)
+          env.DB.prepare('SELECT * FROM orders WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 150').bind(tenantId),
+          env.DB.prepare('SELECT * FROM promos WHERE tenant_id = ? ORDER BY is_active DESC, code ASC').bind(tenantId)
         ]);
 
         const services = (srvRes.results || []).map((s) => ({ ...s, is_active: Boolean(s.is_active) }));
         const settings = (cfgRow.results && cfgRow.results[0]) || { shop_name: 'LaundryPOS', shop_address: '', shop_wa: '', receipt_footer: '' };
         const orders = (ordRes.results || []).map(formatOrderRow);
+        const promos = (prmRes.results || []).map((p) => ({ ...p, is_active: Boolean(p.is_active) }));
 
-        return jsonRes({ ok: true, code: 200, data: { services, settings, orders } }, 200, env);
+        return jsonRes({ ok: true, code: 200, data: { services, settings, orders, promos } }, 200, env);
+      }
+
+      if (path === '/api/promos') {
+        const { results } = await env.DB.prepare('SELECT * FROM promos WHERE tenant_id = ? ORDER BY is_active DESC, code ASC')
+          .bind(tenantId)
+          .all();
+        return jsonRes({ ok: true, code: 200, data: results.map((p) => ({ ...p, is_active: Boolean(p.is_active) })) }, 200, env);
       }
 
       if (path === '/api/services') {
@@ -509,7 +519,40 @@ export async function handleGatewayRequest(request, env) {
 
         if (finalItems.length === 0) return jsonRes({ ok: false, error: 'Layanan tidak valid.' }, 400, env);
 
-        const discount = Math.max(0, Number(payload.discount) || 0);
+        let discount = 0;
+        let appliedPromoCode = '';
+        const rawPromoCode = String(payload.promo_code || '').trim().toUpperCase();
+
+        if (rawPromoCode) {
+          const promo = await env.DB.prepare(
+            'SELECT * FROM promos WHERE tenant_id = ? AND upper(code) = ? AND is_active = 1'
+          ).bind(tenantId, rawPromoCode).first();
+
+          if (!promo) {
+            return jsonRes({ ok: false, error: `Kode promo "${rawPromoCode}" tidak ditemukan atau sudah nonaktif.` }, 400, env);
+          }
+
+          const minSub = Number(promo.min_subtotal) || 0;
+          if (subtotal < minSub) {
+            return jsonRes({
+              ok: false,
+              error: `Minimal transaksi untuk promo ${promo.code} adalah Rp ${minSub.toLocaleString('id-ID')}.`
+            }, 400, env);
+          }
+
+          if (promo.discount_type === 'PERCENT') {
+            let calc = Math.round(subtotal * ((Number(promo.discount_value) || 0) / 100));
+            const maxDisc = Number(promo.max_discount) || 0;
+            if (maxDisc > 0 && calc > maxDisc) calc = maxDisc;
+            discount = Math.min(subtotal, Math.max(0, calc));
+          } else {
+            discount = Math.min(subtotal, Math.max(0, Number(promo.discount_value) || 0));
+          }
+          appliedPromoCode = promo.code;
+        } else {
+          discount = Math.min(subtotal, Math.max(0, Number(payload.discount) || 0));
+        }
+
         const grandTotal = Math.max(0, subtotal - discount);
         const paidAmount = Math.max(0, Number(payload.paid_amount) || 0);
         const paymentStatus = paidAmount >= grandTotal ? 'LUNAS' : (paidAmount > 0 ? 'DP' : 'BELUM_LUNAS');
@@ -537,12 +580,12 @@ export async function handleGatewayRequest(request, env) {
           env.DB.prepare(
             `INSERT INTO orders (
               order_id, tenant_id, customer_name, customer_wa, customer_address, items_json,
-              subtotal, discount, grand_total, paid_amount, payment_method, payment_status,
+              subtotal, discount, promo_code, grand_total, paid_amount, payment_method, payment_status,
               laundry_status, rack_number, notes, photo_data, created_at, est_done_at, created_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ANTRI', ?, ?, ?, ?, ?, ?)`
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ANTRI', ?, ?, ?, ?, ?, ?)`
           ).bind(
             orderId, tenantId, custName, custWa, String(payload.customer_address || ''), JSON.stringify(finalItems),
-            subtotal, discount, grandTotal, paidAmount, paymentMethod, paymentStatus,
+            subtotal, discount, appliedPromoCode, grandTotal, paidAmount, paymentMethod, paymentStatus,
             String(payload.rack_number || ''), String(payload.notes || ''), photoData, createdAt, estDoneAt, user.username
           )
         ]);
@@ -620,6 +663,63 @@ export async function handleGatewayRequest(request, env) {
         ).run();
 
         return jsonRes({ ok: true, code: 200, data: { service_id: serviceId } }, 200, env);
+      }
+
+      // --- SIMPAN PROMO DISKON (OWNER) ---
+      if (method === 'POST' && path === '/api/promos') {
+        const denied = requireOwner();
+        if (denied) return denied;
+
+        const code = String(payload.code || '').trim().toUpperCase().replace(/\s+/g, '');
+        const name = String(payload.name || '').trim();
+        const discountType = String(payload.discount_type || 'PERCENT').toUpperCase() === 'FIXED' ? 'FIXED' : 'PERCENT';
+        const discountValue = Number(payload.discount_value) || 0;
+        const minSubtotal = Math.max(0, Number(payload.min_subtotal) || 0);
+        const maxDiscount = discountType === 'PERCENT' ? Math.max(0, Number(payload.max_discount) || 0) : 0;
+        const isActive = payload.is_active === false || String(payload.is_active).toUpperCase() === 'FALSE' ? 0 : 1;
+
+        if (!code || !name || discountValue <= 0) {
+          return jsonRes({ ok: false, error: 'Kode promo, nama promo, dan nilai diskon wajib diisi.' }, 400, env);
+        }
+        if (discountType === 'PERCENT' && discountValue > 100) {
+          return jsonRes({ ok: false, error: 'Diskon persentase tidak boleh melebihi 100%.' }, 400, env);
+        }
+
+        const promoId = payload.promo_id || ('PRM-' + Date.now());
+
+        try {
+          await env.DB.prepare(
+            `INSERT INTO promos (promo_id, tenant_id, code, name, discount_type, discount_value, min_subtotal, max_discount, is_active)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(promo_id) DO UPDATE SET
+               code = excluded.code,
+               name = excluded.name,
+               discount_type = excluded.discount_type,
+               discount_value = excluded.discount_value,
+               min_subtotal = excluded.min_subtotal,
+               max_discount = excluded.max_discount,
+               is_active = excluded.is_active`
+          ).bind(promoId, tenantId, code, name, discountType, discountValue, minSubtotal, maxDiscount, isActive).run();
+        } catch {
+          return jsonRes({ ok: false, error: `Kode promo "${code}" sudah digunakan di outlet ini.` }, 409, env);
+        }
+
+        return jsonRes({ ok: true, code: 200, data: { promo_id: promoId } }, 200, env);
+      }
+
+      // --- HAPUS PROMO DISKON (OWNER) ---
+      if (method === 'POST' && path === '/api/promos/delete') {
+        const denied = requireOwner();
+        if (denied) return denied;
+
+        const promoId = String(payload.promo_id || '').trim();
+        if (!promoId) return jsonRes({ ok: false, error: 'ID promo wajib diisi.' }, 400, env);
+
+        await env.DB.prepare('DELETE FROM promos WHERE tenant_id = ? AND promo_id = ?')
+          .bind(tenantId, promoId)
+          .run();
+
+        return jsonRes({ ok: true, code: 200, data: { deleted: true } }, 200, env);
       }
 
       // --- SIMPAN PENGATURAN TOKO ---
