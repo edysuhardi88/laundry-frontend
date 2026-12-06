@@ -35,6 +35,7 @@ function laundryApp() {
       payment_method: 'TUNAI',
       rack_number: '',
       notes: '',
+      photo_data: '',
       selectedServiceId: '',
       qty: 1
     },
@@ -57,6 +58,14 @@ function laundryApp() {
       open: false,
       order: null,
       text58mm: ''
+    },
+
+    // Modal Preview Foto Cucian
+    photoModal: {
+      open: false,
+      order_id: '',
+      customer_name: '',
+      photo_data: ''
     },
 
     // Modal Ganti Sandi Staf
@@ -128,7 +137,7 @@ function laundryApp() {
 
     notify(msg, type = 'success') {
       this.toast = { show: true, msg, type };
-      setTimeout(() => { this.toast.show = false; }, 3200);
+      setTimeout(() => { this.toast.show = false; }, 3500);
     },
 
     saveServerUrl() {
@@ -200,7 +209,7 @@ function laundryApp() {
       this.view = 'login';
     },
 
-    // --- MUAT DATA AWAL DALAM 1 REQUEST ---
+    // --- MUAT DATA AWAL ---
     async bootstrapData() {
       this.loading = true;
       try {
@@ -217,6 +226,66 @@ function laundryApp() {
       } finally {
         this.loading = false;
       }
+    },
+
+    // --- KOMPRESI & PILIH FOTO CUCIAN ---
+    async handlePhotoSelect(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      if (!file.type.startsWith('image/')) {
+        return this.notify('File yang dipilih harus berupa gambar', 'error');
+      }
+
+      this.loading = true;
+      try {
+        this.pos.photo_data = await this.compressImage(file, 720, 0.65);
+        this.notify('Foto cucian berhasil dilampirkan');
+      } catch {
+        this.notify('Gagal memproses foto cucian', 'error');
+      } finally {
+        event.target.value = '';
+        this.loading = false;
+      }
+    },
+
+    compressImage(file, maxWidth = 720, quality = 0.65) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const img = new Image();
+          img.onload = () => {
+            let width = img.width;
+            let height = img.height;
+            if (width > maxWidth) {
+              height = Math.round((height * maxWidth) / width);
+              width = maxWidth;
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, width, height);
+            resolve(canvas.toDataURL('image/jpeg', quality));
+          };
+          img.onerror = reject;
+          img.src = e.target.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    },
+
+    removePosPhoto() {
+      this.pos.photo_data = '';
+    },
+
+    openPhotoModal(ord) {
+      this.photoModal = {
+        open: true,
+        order_id: ord.order_id,
+        customer_name: ord.customer_name,
+        photo_data: ord.photo_data
+      };
     },
 
     // --- LOGIKA POS KASIR ---
@@ -318,7 +387,8 @@ function laundryApp() {
             paid_amount: finalPaid,
             payment_method: finalMethod,
             rack_number: this.pos.rack_number,
-            notes: this.pos.notes
+            notes: this.pos.notes,
+            photo_data: this.pos.photo_data
           })
         });
 
@@ -334,6 +404,7 @@ function laundryApp() {
         this.pos.payment_method = 'TUNAI';
         this.pos.rack_number = '';
         this.pos.notes = '';
+        this.pos.photo_data = '';
         this.notify(`Nota ${createdOrder.order_id} berhasil dibuat!`);
       } catch (err) {
         this.notify(err.message, 'error');
@@ -429,7 +500,6 @@ function laundryApp() {
       }
     },
 
-    // --- CETAK STRUK THERMAL 58MM (RAWBT) & NOTA WHATSAPP ---
     // --- CETAK STRUK THERMAL 58MM (RAWBT) & NOTA WHATSAPP ---
     buildReceipt58mm(order) {
       const W = 32;
@@ -536,7 +606,6 @@ function laundryApp() {
         return this.notify('Cetak Bluetooth RawBT hanya berjalan di HP/Tablet Android. Gunakan Print Biasa di perangkat ini.', 'error');
       }
 
-      // Tambahkan perintah ESC/POS Initialize (\x1B\x40) agar printer 58mm mencetak 32 karakter standar
       const rawText = '\x1B\x40' + this.receiptModal.text58mm;
       const bytes = new TextEncoder().encode(rawText);
       let binary = '';
@@ -559,7 +628,7 @@ function laundryApp() {
       const sisa = Math.max(0, Number(order.grand_total) - Number(order.paid_amount));
       const trackUrl = `${window.location.origin}/?track=${this.tenantId}/${order.order_id}`;
 
-      const msg = [
+      const msgLines = [
         `*NOTA DIGITAL - ${this.settings.shop_name || 'LAUNDRY'}*`,
         `No. Nota: *${order.order_id}*`,
         `Pelanggan: ${order.customer_name}`,
@@ -573,13 +642,13 @@ function laundryApp() {
         `Total: *Rp${this.formatNum(order.grand_total)}*`,
         `Status Bayar: *${order.payment_status}* ${sisa > 0 ? `(Sisa: Rp${this.formatNum(sisa)})` : ''}`,
         ``,
-        `Pantau progres cucian Anda secara live di link berikut:`,
+        `Pantau progres & foto cucian Anda di link berikut:`,
         trackUrl,
         ``,
         `Terima kasih telah mempercayakan cucian Anda kepada kami!`
       ].filter((v) => v !== null).join('\n');
 
-      const waUrl = `https://wa.me/${order.customer_wa}?text=${encodeURIComponent(msg)}`;
+      const waUrl = `https://wa.me/${order.customer_wa}?text=${encodeURIComponent(msgLines)}`;
       window.open(waUrl, '_blank');
     },
 
