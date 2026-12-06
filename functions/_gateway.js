@@ -269,59 +269,197 @@ export async function handleGatewayRequest(request, env) {
         const startDate = url.searchParams.get('start_date') || '2000-01-01';
         const endDate = url.searchParams.get('end_date') || '2099-12-31';
 
-        const [ordRes, expRes] = await env.DB.batch([
+        // Hitung rentang periode sebelumnya untuk perbandingan persentase KPI
+        const startMs = new Date(`${startDate}T00:00:00Z`).getTime();
+        const endMs = new Date(`${endDate}T00:00:00Z`).getTime();
+        const spanDays = Math.max(1, Math.round((endMs - startMs) / 86400000) + 1);
+        const prevEndStr = new Date(startMs - 86400000).toISOString().slice(0, 10);
+        const prevStartStr = new Date(startMs - spanDays * 86400000).toISOString().slice(0, 10);
+
+        const [ordRes, expRes, prevOrdRes, prevExpRes, srvRes] = await env.DB.batch([
           env.DB.prepare(
-            "SELECT * FROM orders WHERE tenant_id = ? AND laundry_status != 'BATAL' AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?"
+            "SELECT * FROM orders WHERE tenant_id = ? AND laundry_status != 'BATAL' AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ? ORDER BY created_at ASC"
           ).bind(tenantId, startDate, endDate),
           env.DB.prepare(
             'SELECT * FROM expenses WHERE tenant_id = ? AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ? ORDER BY created_at DESC'
-          ).bind(tenantId, startDate, endDate)
+          ).bind(tenantId, startDate, endDate),
+          env.DB.prepare(
+            "SELECT grand_total, paid_amount FROM orders WHERE tenant_id = ? AND laundry_status != 'BATAL' AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?"
+          ).bind(tenantId, prevStartStr, prevEndStr),
+          env.DB.prepare(
+            'SELECT amount FROM expenses WHERE tenant_id = ? AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?'
+          ).bind(tenantId, prevStartStr, prevEndStr),
+          env.DB.prepare('SELECT service_id, name, category FROM services WHERE tenant_id = ?').bind(tenantId)
         ]);
 
         const orders = ordRes.results || [];
         const expenses = expRes.results || [];
+        const prevOrders = prevOrdRes.results || [];
+        const prevExpenses = prevExpRes.results || [];
+        const serviceCatMap = new Map((srvRes.results || []).map((s) => [s.service_id, s.category || '']));
 
         let grossRevenue = 0;
+        let totalDiscount = 0;
         let cashIn = 0;
         let receivables = 0;
+        let cashOnHand = 0;
+        let cashInBank = 0;
+
+        const revenueByCategory = { Kiloan: 0, Satuan: 0, Express: 0, Lainnya: 0 };
         const paymentBreakdown = {};
+        const dailyMap = {};
+        const rawOrders = [];
 
         for (const o of orders) {
           const grand = Number(o.grand_total) || 0;
           const paid = Number(o.paid_amount) || 0;
+          const disc = Number(o.discount) || 0;
+          const sub = Number(o.subtotal) || grand + disc;
+
           grossRevenue += grand;
+          totalDiscount += disc;
           cashIn += paid;
           if (grand > paid) receivables += (grand - paid);
-          if (paid > 0) {
-            const m = o.payment_method || 'TUNAI';
-            paymentBreakdown[m] = (paymentBreakdown[m] || 0) + paid;
+
+          let items = [];
+          try { items = JSON.parse(o.items_json || '[]'); } catch { items = []; }
+
+          for (const it of items) {
+            const lineTotal = Number(it.total) || 0;
+            const srvCat = String(serviceCatMap.get(it.service_id) || '').toLowerCase();
+            const itemName = String(it.name || '').toLowerCase();
+            const unit = String(it.unit || '').toLowerCase();
+
+            if (srvCat.includes('express') || itemName.includes('express') || itemName.includes('kilat')) {
+              revenueByCategory.Express += lineTotal;
+            } else if (srvCat.includes('satuan') || ['pcs', 'pasang', 'meter'].includes(unit)) {
+              revenueByCategory.Satuan += lineTotal;
+            } else if (srvCat.includes('kilo') || unit === 'kg') {
+              revenueByCategory.Kiloan += lineTotal;
+            } else {
+              revenueByCategory.Lainnya += lineTotal;
+            }
           }
+
+          const method = o.payment_method || 'TUNAI';
+          if (paid > 0) {
+            paymentBreakdown[method] = (paymentBreakdown[method] || 0) + paid;
+            if (method === 'TUNAI') {
+              cashOnHand += paid;
+            } else {
+              cashInBank += paid;
+            }
+          }
+
+          const dayKey = String(o.created_at || '').slice(0, 10);
+          if (dayKey) {
+            if (!dailyMap[dayKey]) dailyMap[dayKey] = { date: dayKey, revenue: 0, expense: 0 };
+            dailyMap[dayKey].revenue += grand;
+          }
+
+          rawOrders.push({
+            order_id: o.order_id,
+            created_at: o.created_at,
+            customer_name: o.customer_name,
+            customer_wa: o.customer_wa,
+            items_summary: items.map((i) => `${i.name} (${i.qty} ${i.unit})`).join('; '),
+            subtotal: sub,
+            discount: disc,
+            grand_total: grand,
+            paid_amount: paid,
+            payment_method: method,
+            cash_channel: paid === 0 ? 'Piutang' : (method === 'TUNAI' ? 'Kas Laci (Cash on Hand)' : 'Bank / Digital (Cash in Bank)'),
+            payment_status: o.payment_status,
+            laundry_status: o.laundry_status
+          });
         }
 
         let totalExpenses = 0;
         const expenseBreakdown = {};
+        const opexBuckets = {
+          'Gaji & Karyawan': 0,
+          'Listrik & Air': 0,
+          'Detergen & Bahan Baku': 0,
+          'MDR Gateway (Midtrans)': 0,
+          'Kemasan & Perawatan': 0,
+          'Operasional Lainnya': 0
+        };
+
         for (const e of expenses) {
           const amt = Number(e.amount) || 0;
           totalExpenses += amt;
           const cat = e.category || 'Lain-lain';
+          const desc = String(e.description || '').toLowerCase();
+          const catLower = cat.toLowerCase();
+
           expenseBreakdown[cat] = (expenseBreakdown[cat] || 0) + amt;
+
+          if (catLower.includes('gaji') || catLower.includes('karyawan')) {
+            opexBuckets['Gaji & Karyawan'] += amt;
+          } else if (catLower.includes('listrik') || catLower.includes('air') || catLower.includes('gas') || desc.includes('air') || desc.includes('pdam')) {
+            opexBuckets['Listrik & Air'] += amt;
+          } else if (catLower.includes('bahan') || catLower.includes('detergen') || catLower.includes('parfum')) {
+            opexBuckets['Detergen & Bahan Baku'] += amt;
+          } else if (catLower.includes('mdr') || catLower.includes('midtrans') || desc.includes('mdr') || desc.includes('midtrans')) {
+            opexBuckets['MDR Gateway (Midtrans)'] += amt;
+          } else if (catLower.includes('plastik') || catLower.includes('kemasan') || catLower.includes('mesin')) {
+            opexBuckets['Kemasan & Perawatan'] += amt;
+          } else {
+            opexBuckets['Operasional Lainnya'] += amt;
+          }
+
+          const dayKey = String(e.created_at || '').slice(0, 10);
+          if (dayKey) {
+            if (!dailyMap[dayKey]) dailyMap[dayKey] = { date: dayKey, revenue: 0, expense: 0 };
+            dailyMap[dayKey].expense += amt;
+          }
         }
+
+        const prevRevenue = prevOrders.reduce((s, r) => s + (Number(r.grand_total) || 0), 0);
+        const prevExpense = prevExpenses.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+        const prevNetProfit = prevRevenue - prevExpense;
+        const accrualNetProfit = grossRevenue - totalExpenses;
+
+        const trendDaily = Object.values(dailyMap).sort((a, b) => a.date.localeCompare(b.date));
 
         return jsonRes({
           ok: true,
           code: 200,
           data: {
+            period: { start_date: startDate, end_date: endDate, prev_start_date: prevStartStr, prev_end_date: prevEndStr },
             summary: {
               total_orders: orders.length,
               gross_revenue: grossRevenue,
+              total_discount: totalDiscount,
               cash_in: cashIn,
               receivables,
               total_expenses: totalExpenses,
-              net_profit: cashIn - totalExpenses
+              net_profit: accrualNetProfit,
+              cash_net_profit: cashIn - totalExpenses,
+              prev_revenue: prevRevenue,
+              prev_expense: prevExpense,
+              prev_net_profit: prevNetProfit
+            },
+            income_statement: {
+              revenue_by_category: revenueByCategory,
+              total_discount: totalDiscount,
+              net_revenue: grossRevenue,
+              opex_buckets: opexBuckets,
+              total_opex: totalExpenses,
+              operating_profit: accrualNetProfit
+            },
+            cash_flow: {
+              cash_on_hand: cashOnHand,
+              cash_in_bank: cashInBank,
+              total_cash_in: cashIn,
+              total_cash_out: totalExpenses,
+              net_cash_flow: cashIn - totalExpenses
             },
             payment_breakdown: paymentBreakdown,
             expense_breakdown: expenseBreakdown,
-            expense_items: expenses
+            trend_daily: trendDaily,
+            expense_items: expenses,
+            raw_orders: rawOrders
           }
         }, 200, env);
       }
