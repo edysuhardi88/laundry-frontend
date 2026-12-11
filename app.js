@@ -9,6 +9,12 @@ function laundryApp() {
     user: JSON.parse(localStorage.getItem('lndry_user') || 'null'),
     showServerConfig: false,
 
+    // Status Offline-First & Sinkronisasi
+    isOnline: navigator.onLine,
+    isSyncing: false,
+    outboxQueue: [],
+    lastSyncedAt: '',
+
     // Navigasi & UI State
     view: 'login', // login | pos | orders | expenses | report | admin | track
     loading: false,
@@ -190,9 +196,26 @@ function laundryApp() {
         return;
       }
 
+      window.addEventListener('online', () => {
+        this.isOnline = true;
+        this.notify('Koneksi internet kembali terhubung');
+        if (this.token && this.user) {
+          this.syncOutbox();
+        }
+      });
+
+      window.addEventListener('offline', () => {
+        this.isOnline = false;
+        this.notify('Mode Offline aktif — transaksi tetap tersimpan di perangkat', 'error');
+      });
+
       if (this.token && this.user) {
+        this.loadOutboxFromStorage();
         this.view = 'pos';
         await this.bootstrapData();
+        if (this.isOnline && this.outboxQueue.length > 0) {
+          this.syncOutbox();
+        }
       }
     },
 
@@ -270,21 +293,201 @@ function laundryApp() {
       this.view = 'login';
     },
 
-    // --- MUAT DATA AWAL ---
-    async bootstrapData() {
-      this.loading = true;
+    // --- PENYIMPANAN CACHE LOKAL & ANTREAN OFFLINE (OUTBOX) ---
+    get cacheStorageKey() {
+      return `lndry_cache_${this.tenantId.trim().toLowerCase()}`;
+    },
+
+    get outboxStorageKey() {
+      return `lndry_outbox_${this.tenantId.trim().toLowerCase()}`;
+    },
+
+    isNetworkFailure(err) {
+      if (!navigator.onLine) return true;
+      const msg = String(err?.message || '').toLowerCase();
+      return (
+        err instanceof TypeError ||
+        msg.includes('failed to fetch') ||
+        msg.includes('networkerror') ||
+        msg.includes('network request failed') ||
+        msg.includes('load failed')
+      );
+    },
+
+    saveLocalCache() {
+      const payload = {
+        services: this.services,
+        settings: this.settings,
+        orders: this.orders.slice(0, 150),
+        promos: this.promos,
+        customers: this.customers,
+        synced_at: this.lastSyncedAt || new Date().toISOString()
+      };
+      try {
+        localStorage.setItem(this.cacheStorageKey, JSON.stringify(payload));
+      } catch {
+        // Jika memori browser penuh karena foto base64, simpan cache baca tanpa foto
+        try {
+          const liteOrders = payload.orders.map((o) => ({ ...o, photo_data: o._offline ? o.photo_data : '' }));
+          localStorage.setItem(this.cacheStorageKey, JSON.stringify({ ...payload, orders: liteOrders }));
+        } catch {}
+      }
+    },
+
+    loadLocalCache() {
+      try {
+        const raw = localStorage.getItem(this.cacheStorageKey);
+        if (!raw) return false;
+        const cached = JSON.parse(raw);
+        this.services = cached.services || [];
+        this.settings = cached.settings || {};
+        this.settingsForm = { ...this.settings };
+        this.orders = cached.orders || [];
+        this.promos = cached.promos || [];
+        this.lastSyncedAt = cached.synced_at || '';
+
+        const firstActive = this.services.find((s) => s.is_active === true || String(s.is_active).toUpperCase() === 'TRUE');
+        if (firstActive && !this.pos.selectedServiceId) {
+          this.pos.selectedServiceId = firstActive.service_id;
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
+    loadOutboxFromStorage() {
+      try {
+        const raw = localStorage.getItem(this.outboxStorageKey);
+        this.outboxQueue = raw ? JSON.parse(raw) : [];
+      } catch {
+        this.outboxQueue = [];
+      }
+    },
+
+    saveOutboxToStorage() {
+      try {
+        localStorage.setItem(this.outboxStorageKey, JSON.stringify(this.outboxQueue));
+      } catch {
+        this.notify('Penyimpanan lokal hampir penuh, segera sinkronkan data saat online', 'error');
+      }
+    },
+
+    enqueueOutboxAction(action) {
+      this.outboxQueue.push({
+        queue_id: 'Q-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+        queued_at: new Date().toISOString(),
+        ...action
+      });
+      this.saveOutboxToStorage();
+    },
+
+    async syncOutbox() {
+      if (this.isSyncing || !navigator.onLine) return;
+      this.loadOutboxFromStorage();
+      if (this.outboxQueue.length === 0) return;
+
+      this.isSyncing = true;
+      let syncedCount = 0;
+
+      try {
+        while (this.outboxQueue.length > 0) {
+          if (!navigator.onLine) break;
+          const item = this.outboxQueue[0];
+
+          if (item.type === 'CREATE_ORDER') {
+            const serverOrder = await this.apiFetch('/api/orders', {
+              method: 'POST',
+              body: JSON.stringify(item.payload)
+            });
+
+            // Ganti nota lokal sementara dengan nota resmi dari server
+            const localIdx = this.orders.findIndex((o) => o.order_id === item.local_order_id);
+            if (localIdx !== -1) {
+              this.orders.splice(localIdx, 1, serverOrder);
+            } else {
+              this.orders.unshift(serverOrder);
+            }
+
+            // Jika ada UPDATE_ORDER yang mengantre untuk nota lokal ini, perbarui ke order_id resmi
+            for (const qItem of this.outboxQueue) {
+              if (qItem.type === 'UPDATE_ORDER' && qItem.payload.order_id === item.local_order_id) {
+                qItem.payload.order_id = serverOrder.order_id;
+              }
+            }
+          } else if (item.type === 'UPDATE_ORDER') {
+            const updatedOrder = await this.apiFetch('/api/orders', {
+              method: 'PATCH',
+              body: JSON.stringify(item.payload)
+            });
+            const idx = this.orders.findIndex((o) => o.order_id === updatedOrder.order_id);
+            if (idx !== -1) {
+              Object.assign(this.orders[idx], updatedOrder, { _offline: false });
+            }
+          } else if (item.type === 'CREATE_EXPENSE') {
+            await this.apiFetch('/api/expenses', {
+              method: 'POST',
+              body: JSON.stringify(item.payload)
+            });
+          }
+
+          this.outboxQueue.shift();
+          this.saveOutboxToStorage();
+          syncedCount++;
+        }
+
+        if (syncedCount > 0) {
+          this.saveLocalCache();
+          this.notify(`${syncedCount} data offline berhasil disinkronkan ke server!`);
+          await this.bootstrapData(true);
+        }
+      } catch (err) {
+        if (!this.isNetworkFailure(err)) {
+          this.notify(`Sinkronisasi tertunda: ${err.message}`, 'error');
+        }
+      } finally {
+        this.isSyncing = false;
+      }
+    },
+
+    // --- MUAT DATA AWAL (CACHE-FIRST + BACKGROUND SYNC) ---
+    async bootstrapData(silent = false) {
+      const hasCache = this.loadLocalCache();
+      this.loadOutboxFromStorage();
+
+      if (!navigator.onLine) {
+        if (!hasCache) {
+          this.notify('Perangkat sedang offline dan belum ada data lokal tersimpan', 'error');
+        }
+        return;
+      }
+
+      if (!hasCache && !silent) this.loading = true;
       try {
         const boot = await this.apiFetch('/api/bootstrap');
         this.services = boot.services || [];
         this.settings = boot.settings || {};
         this.settingsForm = { ...this.settings };
-        this.orders = boot.orders || [];
         this.promos = boot.promos || [];
 
+        // Pertahankan order lokal yang belum tersinkron agar tidak hilang saat refresh
+        const pendingLocalOrders = this.orders.filter((o) => o._offline);
+        const serverOrders = boot.orders || [];
+        const serverIds = new Set(serverOrders.map((o) => o.order_id));
+        const mergedPending = pendingLocalOrders.filter((o) => !serverIds.has(o.order_id));
+
+        this.orders = [...mergedPending, ...serverOrders];
+        this.lastSyncedAt = new Date().toISOString();
+        this.saveLocalCache();
+
         const firstActive = this.services.find((s) => s.is_active === true || String(s.is_active).toUpperCase() === 'TRUE');
-        if (firstActive) this.pos.selectedServiceId = firstActive.service_id;
+        if (firstActive && !this.pos.selectedServiceId) {
+          this.pos.selectedServiceId = firstActive.service_id;
+        }
       } catch (err) {
-        this.notify(err.message, 'error');
+        if (!this.isNetworkFailure(err)) {
+          this.notify(err.message, 'error');
+        }
       } finally {
         this.loading = false;
       }
@@ -361,11 +564,30 @@ function laundryApp() {
         this.customers = [];
         return;
       }
-      try {
-        this.customers = await this.apiFetch(`/api/customers?search=${encodeURIComponent(q)}`);
-      } catch {
-        this.customers = [];
+
+      // Cari dari riwayat order lokal terlebih dahulu agar tetap jalan saat offline
+      const localMap = new Map();
+      for (const o of this.orders) {
+        if (String(o.customer_wa || '').includes(q) || String(o.customer_name || '').toLowerCase().includes(q.toLowerCase())) {
+          if (!localMap.has(o.customer_wa)) {
+            localMap.set(o.customer_wa, {
+              customer_id: 'LOC-' + o.customer_wa,
+              name: o.customer_name,
+              phone_wa: o.customer_wa,
+              address: o.customer_address || ''
+            });
+          }
+        }
       }
+      this.customers = Array.from(localMap.values()).slice(0, 8);
+
+      if (!navigator.onLine) return;
+      try {
+        const remote = await this.apiFetch(`/api/customers?search=${encodeURIComponent(q)}`);
+        if (Array.isArray(remote) && remote.length > 0) {
+          this.customers = remote;
+        }
+      } catch {}
     },
 
     selectCustomer(c) {
@@ -506,6 +728,38 @@ function laundryApp() {
       return Math.max(0, paid - this.posGrandTotal);
     },
 
+    buildOfflineOrderObject(orderPayload, finalItems, subtotal, maxHours) {
+      const now = new Date();
+      const yymmdd = now.toISOString().slice(2, 10).replace(/-/g, '');
+      const randSeq = String(Math.floor(100 + Math.random() * 900));
+      const localId = `OFF-${yymmdd}-${randSeq}`;
+      const grandTotal = Math.max(0, subtotal - (Number(orderPayload.discount) || 0));
+      const paid = Math.max(0, Number(orderPayload.paid_amount) || 0);
+      const paymentStatus = paid >= grandTotal ? 'LUNAS' : (paid > 0 ? 'DP' : 'BELUM_LUNAS');
+
+      return {
+        order_id: localId,
+        customer_name: orderPayload.customer_name.trim(),
+        customer_wa: orderPayload.customer_wa.trim(),
+        customer_address: orderPayload.customer_address || '',
+        items: finalItems,
+        subtotal,
+        discount: Number(orderPayload.discount) || 0,
+        promo_code: orderPayload.promo_code || '',
+        grand_total: grandTotal,
+        paid_amount: paid,
+        payment_method: paid === 0 ? 'BELUM_BAYAR' : orderPayload.payment_method,
+        payment_status: paymentStatus,
+        laundry_status: 'ANTRI',
+        rack_number: orderPayload.rack_number || '',
+        notes: orderPayload.notes || '',
+        photo_data: orderPayload.photo_data || '',
+        created_at: now.toISOString(),
+        est_done_at: new Date(now.getTime() + maxHours * 3600000).toISOString(),
+        _offline: true
+      };
+    },
+
     async submitOrder() {
       if (this.pos.cart.length === 0) return this.notify('Keranjang layanan masih kosong', 'error');
       if (!this.pos.customer_name.trim() || this.pos.customer_wa.trim().length < 9) {
@@ -519,28 +773,29 @@ function laundryApp() {
       const finalMethod = finalPaid === 0 ? 'BELUM_BAYAR' : this.pos.payment_method;
       const validPromoCode = (this.pos.applied_promo && this.posDiscountAmount > 0) ? this.pos.applied_promo.code : '';
 
-      this.loading = true;
-      try {
-        const createdOrder = await this.apiFetch('/api/orders', {
-          method: 'POST',
-          body: JSON.stringify({
-            customer_name: this.pos.customer_name,
-            customer_wa: this.pos.customer_wa,
-            customer_address: this.pos.customer_address,
-            items: this.pos.cart.map((c) => ({ service_id: c.service_id, qty: c.qty })),
-            discount: this.posDiscountAmount,
-            promo_code: validPromoCode,
-            paid_amount: finalPaid,
-            payment_method: finalMethod,
-            rack_number: this.pos.rack_number,
-            notes: this.pos.notes,
-            photo_data: this.pos.photo_data
-          })
-        });
+      const orderPayload = {
+        customer_name: this.pos.customer_name,
+        customer_wa: this.pos.customer_wa,
+        customer_address: this.pos.customer_address,
+        items: this.pos.cart.map((c) => ({ service_id: c.service_id, qty: c.qty })),
+        discount: this.posDiscountAmount,
+        promo_code: validPromoCode,
+        paid_amount: finalPaid,
+        payment_method: finalMethod,
+        rack_number: this.pos.rack_number,
+        notes: this.pos.notes,
+        photo_data: this.pos.photo_data
+      };
 
-        this.orders.unshift(createdOrder);
-        this.openReceiptModal(createdOrder);
+      const cartSnapshot = this.pos.cart.map((c) => ({ ...c }));
+      const subtotalSnapshot = this.posSubtotal;
+      let maxHours = 24;
+      for (const c of cartSnapshot) {
+        const srv = this.services.find((s) => s.service_id === c.service_id);
+        if (srv && Number(srv.duration_hours) > maxHours) maxHours = Number(srv.duration_hours);
+      }
 
+      const resetPosFields = () => {
         this.pos.customer_name = '';
         this.pos.customer_wa = '';
         this.pos.customer_address = '';
@@ -554,9 +809,45 @@ function laundryApp() {
         this.pos.rack_number = '';
         this.pos.notes = '';
         this.pos.photo_data = '';
+      };
+
+      const saveOfflineFallback = () => {
+        const offlineOrder = this.buildOfflineOrderObject(orderPayload, cartSnapshot, subtotalSnapshot, maxHours);
+        this.orders.unshift(offlineOrder);
+        this.saveLocalCache();
+        this.enqueueOutboxAction({
+          type: 'CREATE_ORDER',
+          local_order_id: offlineOrder.order_id,
+          payload: orderPayload
+        });
+        this.openReceiptModal(offlineOrder);
+        resetPosFields();
+        this.notify(`Nota ${offlineOrder.order_id} disimpan offline (akan sinkron saat online)`);
+      };
+
+      if (!navigator.onLine) {
+        saveOfflineFallback();
+        return;
+      }
+
+      this.loading = true;
+      try {
+        const createdOrder = await this.apiFetch('/api/orders', {
+          method: 'POST',
+          body: JSON.stringify(orderPayload)
+        });
+
+        this.orders.unshift(createdOrder);
+        this.saveLocalCache();
+        this.openReceiptModal(createdOrder);
+        resetPosFields();
         this.notify(`Nota ${createdOrder.order_id} berhasil dibuat!`);
       } catch (err) {
-        this.notify(err.message, 'error');
+        if (this.isNetworkFailure(err)) {
+          saveOfflineFallback();
+        } else {
+          this.notify(err.message, 'error');
+        }
       } finally {
         this.loading = false;
       }
@@ -595,19 +886,73 @@ function laundryApp() {
       return flow[current] || null;
     },
 
+    applyLocalOrderPatch(order, patchPayload) {
+      if (patchPayload.laundry_status) order.laundry_status = patchPayload.laundry_status;
+      if (patchPayload.rack_number !== undefined) order.rack_number = patchPayload.rack_number;
+      if (patchPayload.notes !== undefined) order.notes = patchPayload.notes;
+      if (patchPayload.payment_method) order.payment_method = patchPayload.payment_method;
+      if (patchPayload.paid_amount !== undefined) {
+        const paid = Math.max(0, Number(patchPayload.paid_amount) || 0);
+        const grand = Number(order.grand_total) || 0;
+        order.paid_amount = paid;
+        order.payment_status = paid >= grand ? 'LUNAS' : (paid > 0 ? 'DP' : 'BELUM_LUNAS');
+      }
+      order._offline = true;
+      this.saveLocalCache();
+
+      // Jika order ini masih berupa CREATE_ORDER di antrean offline, perbarui langsung payload-nya
+      const pendingCreate = this.outboxQueue.find(
+        (q) => q.type === 'CREATE_ORDER' && q.local_order_id === order.order_id
+      );
+      if (pendingCreate) {
+        if (patchPayload.rack_number !== undefined) pendingCreate.payload.rack_number = patchPayload.rack_number;
+        if (patchPayload.notes !== undefined) pendingCreate.payload.notes = patchPayload.notes;
+        if (patchPayload.payment_method) pendingCreate.payload.payment_method = patchPayload.payment_method;
+        if (patchPayload.paid_amount !== undefined) pendingCreate.payload.paid_amount = patchPayload.paid_amount;
+        this.saveOutboxToStorage();
+        if (patchPayload.laundry_status && patchPayload.laundry_status !== 'ANTRI') {
+          this.enqueueOutboxAction({
+            type: 'UPDATE_ORDER',
+            payload: { order_id: order.order_id, laundry_status: patchPayload.laundry_status }
+          });
+        }
+        return;
+      }
+
+      this.enqueueOutboxAction({
+        type: 'UPDATE_ORDER',
+        payload: patchPayload
+      });
+    },
+
     async quickAdvanceStatus(order) {
       const next = this.nextStatusLabel(order.laundry_status);
       if (!next) return;
+      const patchPayload = { order_id: order.order_id, laundry_status: next };
+
+      if (!navigator.onLine || String(order.order_id).startsWith('OFF-')) {
+        this.applyLocalOrderPatch(order, patchPayload);
+        this.notify(`${order.order_id} → ${next.replace('_', ' ')} (tersimpan offline)`);
+        return;
+      }
+
       this.loading = true;
       try {
         const updated = await this.apiFetch('/api/orders', {
           method: 'PATCH',
-          body: JSON.stringify({ order_id: order.order_id, laundry_status: next })
+          body: JSON.stringify(patchPayload)
         });
         order.laundry_status = updated.laundry_status;
+        order._offline = false;
+        this.saveLocalCache();
         this.notify(`${order.order_id} → ${next.replace('_', ' ')}`);
       } catch (err) {
-        this.notify(err.message, 'error');
+        if (this.isNetworkFailure(err)) {
+          this.applyLocalOrderPatch(order, patchPayload);
+          this.notify(`${order.order_id} → ${next.replace('_', ' ')} (tersimpan offline)`);
+        } else {
+          this.notify(err.message, 'error');
+        }
       } finally {
         this.loading = false;
       }
@@ -626,24 +971,40 @@ function laundryApp() {
     },
 
     async saveOrderUpdate() {
+      const patchPayload = {
+        order_id: this.editModal.order.order_id,
+        laundry_status: this.editModal.laundry_status,
+        rack_number: this.editModal.rack_number,
+        paid_amount: Number(this.editModal.paid_amount),
+        payment_method: this.editModal.payment_method,
+        notes: this.editModal.notes
+      };
+
+      if (!navigator.onLine || String(patchPayload.order_id).startsWith('OFF-')) {
+        this.applyLocalOrderPatch(this.editModal.order, patchPayload);
+        this.editModal.open = false;
+        this.notify('Perubahan order disimpan offline');
+        return;
+      }
+
       this.loading = true;
       try {
         const updated = await this.apiFetch('/api/orders', {
           method: 'PATCH',
-          body: JSON.stringify({
-            order_id: this.editModal.order.order_id,
-            laundry_status: this.editModal.laundry_status,
-            rack_number: this.editModal.rack_number,
-            paid_amount: Number(this.editModal.paid_amount),
-            payment_method: this.editModal.payment_method,
-            notes: this.editModal.notes
-          })
+          body: JSON.stringify(patchPayload)
         });
-        Object.assign(this.editModal.order, updated);
+        Object.assign(this.editModal.order, updated, { _offline: false });
+        this.saveLocalCache();
         this.editModal.open = false;
         this.notify('Perubahan order disimpan');
       } catch (err) {
-        this.notify(err.message, 'error');
+        if (this.isNetworkFailure(err)) {
+          this.applyLocalOrderPatch(this.editModal.order, patchPayload);
+          this.editModal.open = false;
+          this.notify('Perubahan order disimpan offline');
+        } else {
+          this.notify(err.message, 'error');
+        }
       } finally {
         this.loading = false;
       }
@@ -812,21 +1173,38 @@ function laundryApp() {
       if (!this.expenseForm.description || Number(this.expenseForm.amount) <= 0) {
         return this.notify('Isi keterangan dan nominal pengeluaran', 'error');
       }
+      const expPayload = {
+        category: this.expenseForm.category,
+        description: this.expenseForm.description,
+        amount: Number(this.expenseForm.amount)
+      };
+
+      if (!navigator.onLine) {
+        this.enqueueOutboxAction({ type: 'CREATE_EXPENSE', payload: expPayload });
+        this.expenseForm.description = '';
+        this.expenseForm.amount = '';
+        this.notify('Pengeluaran disimpan offline (akan sinkron saat online)');
+        return;
+      }
+
       this.loading = true;
       try {
         await this.apiFetch('/api/expenses', {
           method: 'POST',
-          body: JSON.stringify({
-            category: this.expenseForm.category,
-            description: this.expenseForm.description,
-            amount: Number(this.expenseForm.amount)
-          })
+          body: JSON.stringify(expPayload)
         });
         this.expenseForm.description = '';
         this.expenseForm.amount = '';
         this.notify('Pengeluaran berhasil dicatat');
       } catch (err) {
-        this.notify(err.message, 'error');
+        if (this.isNetworkFailure(err)) {
+          this.enqueueOutboxAction({ type: 'CREATE_EXPENSE', payload: expPayload });
+          this.expenseForm.description = '';
+          this.expenseForm.amount = '';
+          this.notify('Pengeluaran disimpan offline (akan sinkron saat online)');
+        } else {
+          this.notify(err.message, 'error');
+        }
       } finally {
         this.loading = false;
       }
