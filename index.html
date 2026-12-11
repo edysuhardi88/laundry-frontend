@@ -708,6 +708,26 @@
 
     <!-- KONTEN UTAMA -->
     <div class="lg:pl-64">
+      <!-- Banner Status Koneksi & Sinkronisasi Offline-First -->
+      <div x-show="!isOnline || outboxQueue.length > 0 || isSyncing"
+           class="px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 border-b"
+           :class="!isOnline ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-[#EDE9FE] border-[#DDD6FE] text-[#5B21B6]'">
+        <div class="flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full shrink-0"
+                :class="!isOnline ? 'bg-amber-500 animate-pulse' : 'bg-[#0D9488]'"></span>
+          <span class="font-bold" x-text="!isOnline ? 'Mode Offline Aktif' : 'Koneksi Online'"></span>
+          <span x-show="outboxQueue.length > 0"
+                class="font-medium"
+                x-text="`• ${outboxQueue.length} data menunggu sinkronisasi`"></span>
+          <span x-show="isSyncing" class="font-semibold">• Menyinkronkan...</span>
+        </div>
+
+        <button x-show="isOnline && outboxQueue.length > 0 && !isSyncing"
+                @click="syncOutbox()"
+                class="px-3 py-1 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white font-semibold text-[11px] transition">
+          ↻ Sinkronkan Sekarang
+        </button>
+      </div>
       <div class="max-w-7xl mx-auto">
 
         <!-- ===================================================== -->
@@ -991,6 +1011,10 @@
                         <span class="font-bold text-sm text-slate-900" x-text="ord.order_id"></span>
                         <span x-show="ord.rack_number" class="px-2 py-0.5 bg-[#EDE9FE] text-[#5B21B6] rounded text-[11px] font-bold"
                               x-text="'Rak ' + ord.rack_number"></span>
+                        <span x-show="ord._offline"
+                              class="px-2 py-0.5 bg-amber-100 text-amber-800 rounded text-[10px] font-bold">
+                          ⏳ Belum Sinkron
+                        </span>
                         <button x-show="ord.photo_data" @click="openPhotoModal(ord)"
                                 class="px-2 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-[11px] font-semibold transition">
                           📷 Foto
