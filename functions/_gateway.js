@@ -111,6 +111,51 @@ function formatOrderRow(row) {
   };
 }
 
+async function getAccessibleTenants(env, userId, primaryTenantId, role) {
+  const baseRow = await env.DB.prepare(
+    `SELECT t.tenant_id, t.status, t.expired_at, COALESCE(t.group_id, '') AS group_id,
+            COALESCE(s.shop_name, t.tenant_id) AS shop_name
+     FROM tenants t
+     LEFT JOIN settings s ON t.tenant_id = s.tenant_id
+     WHERE t.tenant_id = ?`
+  ).bind(primaryTenantId).first();
+
+  if (!baseRow) return [];
+  if (role !== 'OWNER') {
+    return [{
+      tenant_id: baseRow.tenant_id,
+      shop_name: baseRow.shop_name,
+      status: baseRow.status,
+      expired_at: baseRow.expired_at,
+      group_id: baseRow.group_id
+    }];
+  }
+
+  const groupId = String(baseRow.group_id || '').trim();
+  const { results } = await env.DB.prepare(
+    `SELECT DISTINCT
+       t.tenant_id,
+       t.status,
+       t.expired_at,
+       COALESCE(t.group_id, '') AS group_id,
+       COALESCE(s.shop_name, t.tenant_id) AS shop_name
+     FROM tenants t
+     LEFT JOIN settings s ON t.tenant_id = s.tenant_id
+     WHERE t.tenant_id = ?
+        OR (? != '' AND t.group_id = ?)
+        OR t.tenant_id IN (SELECT ut.tenant_id FROM user_tenants ut WHERE ut.user_id = ?)
+     ORDER BY shop_name ASC`
+  ).bind(primaryTenantId, groupId, groupId, userId).all();
+
+  return (results || []).map((r) => ({
+    tenant_id: r.tenant_id,
+    shop_name: r.shop_name,
+    status: r.status,
+    expired_at: r.expired_at,
+    group_id: r.group_id
+  }));
+}
+
 function normalizePhoneWA(raw) {
   let digits = String(raw || '').replace(/\D/g, '');
   if (digits.startsWith('0')) digits = '62' + digits.slice(1);
@@ -199,12 +244,14 @@ export async function handleGatewayRequest(request, env) {
     try {
       // 1. Muat Semua Daftar Outlet & Pengguna Aplikasi
       if (method === 'GET' && path === '/api/super/overview') {
-        const [tenantRes, userRes] = await env.DB.batch([
+        const [tenantRes, userRes, groupRes] = await env.DB.batch([
           env.DB.prepare(
             `SELECT
               t.tenant_id,
               t.status,
               t.expired_at,
+              COALESCE(t.group_id, '') AS group_id,
+              COALESCE(g.group_name, '') AS group_name,
               COALESCE(s.shop_name, t.tenant_id) AS shop_name,
               COALESCE(s.shop_wa, '') AS shop_wa,
               COALESCE(s.shop_address, '') AS shop_address,
@@ -212,7 +259,8 @@ export async function handleGatewayRequest(request, env) {
               (SELECT COUNT(*) FROM orders o WHERE o.tenant_id = t.tenant_id) AS order_count
             FROM tenants t
             LEFT JOIN settings s ON t.tenant_id = s.tenant_id
-            ORDER BY t.tenant_id ASC`
+            LEFT JOIN owner_groups g ON t.group_id = g.group_id
+            ORDER BY t.group_id DESC, t.tenant_id ASC`
           ),
           env.DB.prepare(
             `SELECT
@@ -226,14 +274,15 @@ export async function handleGatewayRequest(request, env) {
             FROM users u
             LEFT JOIN settings s ON u.tenant_id = s.tenant_id
             ORDER BY u.tenant_id ASC, u.role DESC, u.full_name ASC`
-          )
+          ),
+          env.DB.prepare('SELECT group_id, group_name FROM owner_groups ORDER BY group_name ASC')
         ]);
 
         const tenants = tenantRes.results || [];
         const users = (userRes.results || []).map((u) => ({ ...u, is_active: Boolean(u.is_active) }));
-        return jsonRes({ ok: true, code: 200, data: { tenants, users } }, 200, env);
-      }
-
+        const groups = groupRes.results || [];
+        return jsonRes({ ok: true, code: 200, data: { tenants, users, groups } }, 200, env);
+        
       // 2. Daftarkan Outlet Baru + Akun Owner + Layanan Awal
       if (method === 'POST' && path === '/api/super/tenants') {
         let payload;
@@ -247,6 +296,8 @@ export async function handleGatewayRequest(request, env) {
         const ownerUsername = String(payload.owner_username || '').trim();
         const ownerPassword = String(payload.owner_password || '');
         const validDays = Math.max(1, Number(payload.valid_days) || 30);
+        const groupId = String(payload.group_id || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+        const groupName = String(payload.group_name || groupId).trim();
 
         if (newTenantId.length < 3 || !shopName || !ownerName || !ownerUsername || ownerPassword.length < 6) {
           return jsonRes({ ok: false, error: 'Kode outlet (min. 3 karakter), nama usaha, data owner, dan sandi (min. 6 karakter) wajib diisi.' }, 400, env);
@@ -261,9 +312,17 @@ export async function handleGatewayRequest(request, env) {
         const passHash = await hashSHA256(ownerPassword);
         const nowId = Date.now();
 
-        await env.DB.batch([
-          env.DB.prepare('INSERT INTO tenants (tenant_id, status, expired_at) VALUES (?, ?, ?)')
-            .bind(newTenantId, 'active', expiredDate),
+        const createBatch = [];
+        if (groupId) {
+          createBatch.push(
+            env.DB.prepare(
+              'INSERT INTO owner_groups (group_id, group_name) VALUES (?, ?) ON CONFLICT(group_id) DO UPDATE SET group_name = excluded.group_name'
+            ).bind(groupId, groupName)
+          );
+        }
+        createBatch.push(
+          env.DB.prepare('INSERT INTO tenants (tenant_id, status, expired_at, group_id) VALUES (?, ?, ?, ?)')
+            .bind(newTenantId, 'active', expiredDate, groupId || null),
           env.DB.prepare('INSERT INTO settings (tenant_id, shop_name, shop_address, shop_wa, receipt_footer) VALUES (?, ?, ?, ?, ?)')
             .bind(newTenantId, shopName, shopAddress, shopWa, 'Terima kasih telah mencuci di tempat kami!'),
           env.DB.prepare('INSERT INTO users (user_id, tenant_id, username, password_hash, full_name, role, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)')
@@ -274,8 +333,9 @@ export async function handleGatewayRequest(request, env) {
             .bind(`SRV-${nowId}-2`, newTenantId, 'Setrika Saja', 'Kiloan', 'kg', 5000, 24),
           env.DB.prepare('INSERT INTO services (service_id, tenant_id, name, category, unit, price, duration_hours, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, 1)')
             .bind(`SRV-${nowId}-3`, newTenantId, 'Cuci Express Kilat', 'Express', 'kg', 12000, 6)
-        ]);
-
+        );
+        await env.DB.batch(createBatch);
+        
         return jsonRes({ ok: true, code: 201, data: { tenant_id: newTenantId, expired_at: expiredDate } }, 201, env);
       }
 
@@ -284,20 +344,22 @@ export async function handleGatewayRequest(request, env) {
         let payload;
         try { payload = await request.json(); } catch { return jsonRes({ ok: false, error: 'Body JSON tidak valid.' }, 400, env); }
 
-        const targetTenant = String(payload.tenant_id || '').trim().toLowerCase();
-        const status = payload.status === 'suspended' ? 'suspended' : 'active';
-        const expiredAt = String(payload.expired_at || '').trim();
-        const shopName = String(payload.shop_name || '').trim();
+        const hasGroupUpdate = payload.group_id !== undefined;
+        const groupId = String(payload.group_id || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+        const groupName = String(payload.group_name || groupId).trim();
 
-        if (!targetTenant) return jsonRes({ ok: false, error: 'Kode outlet wajib diisi.' }, 400, env);
-
-        await env.DB.prepare('UPDATE tenants SET status = ?, expired_at = ? WHERE tenant_id = ?')
-          .bind(status, expiredAt || null, targetTenant)
-          .run();
-
-        if (shopName) {
-          await env.DB.prepare('UPDATE settings SET shop_name = ? WHERE tenant_id = ?')
-            .bind(shopName, targetTenant)
+        if (hasGroupUpdate) {
+          if (groupId) {
+            await env.DB.prepare(
+              'INSERT INTO owner_groups (group_id, group_name) VALUES (?, ?) ON CONFLICT(group_id) DO UPDATE SET group_name = excluded.group_name'
+            ).bind(groupId, groupName).run();
+          }
+          await env.DB.prepare('UPDATE tenants SET status = ?, expired_at = ?, group_id = ? WHERE tenant_id = ?')
+            .bind(status, expiredAt || null, groupId || null, targetTenant)
+            .run();
+        } else {
+          await env.DB.prepare('UPDATE tenants SET status = ?, expired_at = ? WHERE tenant_id = ?')
+            .bind(status, expiredAt || null, targetTenant)
             .run();
         }
 
@@ -323,6 +385,7 @@ export async function handleGatewayRequest(request, env) {
           env.DB.prepare('DELETE FROM services WHERE tenant_id = ?').bind(targetTenant),
           env.DB.prepare('DELETE FROM users WHERE tenant_id = ?').bind(targetTenant),
           env.DB.prepare('DELETE FROM settings WHERE tenant_id = ?').bind(targetTenant),
+          env.DB.prepare('DELETE FROM user_tenants WHERE tenant_id = ?').bind(targetTenant),
           env.DB.prepare('DELETE FROM tenants WHERE tenant_id = ?').bind(targetTenant)
         ]);
 
@@ -498,8 +561,16 @@ export async function handleGatewayRequest(request, env) {
 
         const startDate = url.searchParams.get('start_date') || '2000-01-01';
         const endDate = url.searchParams.get('end_date') || '2099-12-31';
+        const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'current';
 
-        // Hitung rentang periode sebelumnya untuk perbandingan persentase KPI
+        const allowedTenants = await getAccessibleTenants(env, user.user_id, user.tenant_id || tenantId, user.role);
+        const branchNameMap = new Map(allowedTenants.map((t) => [t.tenant_id, t.shop_name]));
+        const targetIds = scope === 'all' && allowedTenants.length > 0
+          ? allowedTenants.map((t) => t.tenant_id)
+          : [tenantId];
+
+        const placeholders = targetIds.map(() => '?').join(',');
+
         const startMs = new Date(`${startDate}T00:00:00Z`).getTime();
         const endMs = new Date(`${endDate}T00:00:00Z`).getTime();
         const spanDays = Math.max(1, Math.round((endMs - startMs) / 86400000) + 1);
@@ -508,25 +579,29 @@ export async function handleGatewayRequest(request, env) {
 
         const [ordRes, expRes, prevOrdRes, prevExpRes, srvRes] = await env.DB.batch([
           env.DB.prepare(
-            "SELECT * FROM orders WHERE tenant_id = ? AND laundry_status != 'BATAL' AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ? ORDER BY created_at ASC"
-          ).bind(tenantId, startDate, endDate),
+            `SELECT * FROM orders WHERE tenant_id IN (${placeholders}) AND laundry_status != 'BATAL' AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ? ORDER BY created_at ASC`
+          ).bind(...targetIds, startDate, endDate),
           env.DB.prepare(
-            'SELECT * FROM expenses WHERE tenant_id = ? AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ? ORDER BY created_at DESC'
-          ).bind(tenantId, startDate, endDate),
+            `SELECT * FROM expenses WHERE tenant_id IN (${placeholders}) AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ? ORDER BY created_at DESC`
+          ).bind(...targetIds, startDate, endDate),
           env.DB.prepare(
-            "SELECT grand_total, paid_amount FROM orders WHERE tenant_id = ? AND laundry_status != 'BATAL' AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?"
-          ).bind(tenantId, prevStartStr, prevEndStr),
+            `SELECT grand_total, paid_amount FROM orders WHERE tenant_id IN (${placeholders}) AND laundry_status != 'BATAL' AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?`
+          ).bind(...targetIds, prevStartStr, prevEndStr),
           env.DB.prepare(
-            'SELECT amount FROM expenses WHERE tenant_id = ? AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?'
-          ).bind(tenantId, prevStartStr, prevEndStr),
-          env.DB.prepare('SELECT service_id, name, category FROM services WHERE tenant_id = ?').bind(tenantId)
+            `SELECT amount FROM expenses WHERE tenant_id IN (${placeholders}) AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?`
+          ).bind(...targetIds, prevStartStr, prevEndStr),
+          env.DB.prepare(
+            `SELECT tenant_id, service_id, name, category FROM services WHERE tenant_id IN (${placeholders})`
+          ).bind(...targetIds)
         ]);
 
         const orders = ordRes.results || [];
         const expenses = expRes.results || [];
         const prevOrders = prevOrdRes.results || [];
         const prevExpenses = prevExpRes.results || [];
-        const serviceCatMap = new Map((srvRes.results || []).map((s) => [s.service_id, s.category || '']));
+        const serviceCatMap = new Map(
+          (srvRes.results || []).map((s) => [`${s.tenant_id}:${s.service_id}`, s.category || ''])
+        );
 
         let grossRevenue = 0;
         let totalDiscount = 0;
@@ -539,24 +614,46 @@ export async function handleGatewayRequest(request, env) {
         const paymentBreakdown = {};
         const dailyMap = {};
         const rawOrders = [];
+        const branchStats = {};
+
+        for (const tid of targetIds) {
+          branchStats[tid] = {
+            tenant_id: tid,
+            shop_name: branchNameMap.get(tid) || tid,
+            total_orders: 0,
+            gross_revenue: 0,
+            total_expenses: 0,
+            net_profit: 0,
+            cash_on_hand: 0,
+            cash_in_bank: 0,
+            receivables: 0
+          };
+        }
 
         for (const o of orders) {
           const grand = Number(o.grand_total) || 0;
           const paid = Number(o.paid_amount) || 0;
           const disc = Number(o.discount) || 0;
           const sub = Number(o.subtotal) || grand + disc;
+          const bStat = branchStats[o.tenant_id];
 
           grossRevenue += grand;
           totalDiscount += disc;
           cashIn += paid;
           if (grand > paid) receivables += (grand - paid);
 
+          if (bStat) {
+            bStat.total_orders += 1;
+            bStat.gross_revenue += grand;
+            if (grand > paid) bStat.receivables += (grand - paid);
+          }
+
           let items = [];
           try { items = JSON.parse(o.items_json || '[]'); } catch { items = []; }
 
           for (const it of items) {
             const lineTotal = Number(it.total) || 0;
-            const srvCat = String(serviceCatMap.get(it.service_id) || '').toLowerCase();
+            const srvCat = String(serviceCatMap.get(`${o.tenant_id}:${it.service_id}`) || '').toLowerCase();
             const itemName = String(it.name || '').toLowerCase();
             const unit = String(it.unit || '').toLowerCase();
 
@@ -576,8 +673,10 @@ export async function handleGatewayRequest(request, env) {
             paymentBreakdown[method] = (paymentBreakdown[method] || 0) + paid;
             if (method === 'TUNAI') {
               cashOnHand += paid;
+              if (bStat) bStat.cash_on_hand += paid;
             } else {
               cashInBank += paid;
+              if (bStat) bStat.cash_in_bank += paid;
             }
           }
 
@@ -588,6 +687,8 @@ export async function handleGatewayRequest(request, env) {
           }
 
           rawOrders.push({
+            tenant_id: o.tenant_id,
+            branch_name: branchNameMap.get(o.tenant_id) || o.tenant_id,
             order_id: o.order_id,
             created_at: o.created_at,
             customer_name: o.customer_name,
@@ -615,9 +716,14 @@ export async function handleGatewayRequest(request, env) {
           'Operasional Lainnya': 0
         };
 
+        const expenseItems = [];
         for (const e of expenses) {
           const amt = Number(e.amount) || 0;
           totalExpenses += amt;
+          if (branchStats[e.tenant_id]) {
+            branchStats[e.tenant_id].total_expenses += amt;
+          }
+
           const cat = e.category || 'Lain-lain';
           const desc = String(e.description || '').toLowerCase();
           const catLower = cat.toLowerCase();
@@ -643,19 +749,30 @@ export async function handleGatewayRequest(request, env) {
             if (!dailyMap[dayKey]) dailyMap[dayKey] = { date: dayKey, revenue: 0, expense: 0 };
             dailyMap[dayKey].expense += amt;
           }
+
+          expenseItems.push({
+            ...e,
+            branch_name: branchNameMap.get(e.tenant_id) || e.tenant_id
+          });
         }
+
+        const branchBreakdown = Object.values(branchStats)
+          .map((b) => ({ ...b, net_profit: b.gross_revenue - b.total_expenses }))
+          .sort((a, b) => b.gross_revenue - a.gross_revenue);
 
         const prevRevenue = prevOrders.reduce((s, r) => s + (Number(r.grand_total) || 0), 0);
         const prevExpense = prevExpenses.reduce((s, r) => s + (Number(r.amount) || 0), 0);
         const prevNetProfit = prevRevenue - prevExpense;
         const accrualNetProfit = grossRevenue - totalExpenses;
-
         const trendDaily = Object.values(dailyMap).sort((a, b) => a.date.localeCompare(b.date));
 
         return jsonRes({
           ok: true,
           code: 200,
           data: {
+            scope,
+            branch_count: targetIds.length,
+            branch_breakdown: branchBreakdown,
             period: { start_date: startDate, end_date: endDate, prev_start_date: prevStartStr, prev_end_date: prevEndStr },
             summary: {
               total_orders: orders.length,
@@ -688,7 +805,7 @@ export async function handleGatewayRequest(request, env) {
             payment_breakdown: paymentBreakdown,
             expense_breakdown: expenseBreakdown,
             trend_daily: trendDaily,
-            expense_items: expenses,
+            expense_items: expenseItems,
             raw_orders: rawOrders
           }
         }, 200, env);
@@ -940,6 +1057,91 @@ export async function handleGatewayRequest(request, env) {
           .run();
 
         return jsonRes({ ok: true, code: 200, data: { deleted: true } }, 200, env);
+      }
+
+      // --- SALIN LAYANAN & PROMO KE CABANG LAIN (OWNER) ---
+      if (method === 'POST' && path === '/api/owner/clone-master') {
+        const denied = requireOwner();
+        if (denied) return denied;
+
+        const targetRaw = String(payload.target_tenant_id || '').trim().toLowerCase();
+        const copyServices = Boolean(payload.copy_services);
+        const copyPromos = Boolean(payload.copy_promos);
+
+        if (!copyServices && !copyPromos) {
+          return jsonRes({ ok: false, error: 'Pilih minimal layanan atau promo yang akan disalin.' }, 400, env);
+        }
+
+        const allowed = await getAccessibleTenants(env, user.user_id, user.tenant_id || tenantId, user.role);
+        const otherBranches = allowed.filter((t) => t.tenant_id !== tenantId);
+        const targets = targetRaw === 'all'
+          ? otherBranches.map((t) => t.tenant_id)
+          : otherBranches.filter((t) => t.tenant_id === targetRaw).map((t) => t.tenant_id);
+
+        if (targets.length === 0) {
+          return jsonRes({ ok: false, error: 'Cabang tujuan tidak ditemukan dalam grup usaha Anda.' }, 400, env);
+        }
+
+        const stmts = [];
+        const baseTs = Date.now();
+        let servicesCopied = 0;
+        let promosCopied = 0;
+
+        if (copyServices) {
+          const srcSrv = (await env.DB.prepare('SELECT * FROM services WHERE tenant_id = ?').bind(tenantId).all()).results || [];
+          for (const tgt of targets) {
+            const existing = (await env.DB.prepare('SELECT name FROM services WHERE tenant_id = ?').bind(tgt).all()).results || [];
+            const nameSet = new Set(existing.map((r) => String(r.name || '').trim().toLowerCase()));
+
+            srcSrv.forEach((s, idx) => {
+              const key = String(s.name || '').trim().toLowerCase();
+              if (!key || nameSet.has(key)) return;
+              nameSet.add(key);
+              const newId = `SRV-${baseTs}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+              stmts.push(
+                env.DB.prepare(
+                  'INSERT INTO services (service_id, tenant_id, name, category, unit, price, duration_hours, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+                ).bind(newId, tgt, s.name, s.category, s.unit, s.price, s.duration_hours, s.is_active)
+              );
+              servicesCopied++;
+            });
+          }
+        }
+
+        if (copyPromos) {
+          const srcPrm = (await env.DB.prepare('SELECT * FROM promos WHERE tenant_id = ?').bind(tenantId).all()).results || [];
+          for (const tgt of targets) {
+            const existing = (await env.DB.prepare('SELECT code FROM promos WHERE tenant_id = ?').bind(tgt).all()).results || [];
+            const codeSet = new Set(existing.map((r) => String(r.code || '').trim().toUpperCase()));
+
+            srcPrm.forEach((p, idx) => {
+              const key = String(p.code || '').trim().toUpperCase();
+              if (!key || codeSet.has(key)) return;
+              codeSet.add(key);
+              const newId = `PRM-${baseTs}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+              stmts.push(
+                env.DB.prepare(
+                  'INSERT INTO promos (promo_id, tenant_id, code, name, discount_type, discount_value, min_subtotal, max_discount, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                ).bind(newId, tgt, key, p.name, p.discount_type, p.discount_value, p.min_subtotal, p.max_discount, p.is_active)
+              );
+              promosCopied++;
+            });
+          }
+        }
+
+        for (let i = 0; i < stmts.length; i += 80) {
+          await env.DB.batch(stmts.slice(i, i + 80));
+        }
+
+        return jsonRes({
+          ok: true,
+          code: 200,
+          data: {
+            target_count: targets.length,
+            services_copied: servicesCopied,
+            promos_copied: promosCopied
+          }
+        }, 200, env);
       }
 
       // --- SIMPAN PENGATURAN TOKO ---
