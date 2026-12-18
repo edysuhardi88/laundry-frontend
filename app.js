@@ -114,6 +114,12 @@ function laundryApp() {
     })(),
     reportScope: 'current', // current | all
     reportBranchFilter: 'current', // 'current' | 'all' | tenant_id spesifik
+    paymentInfoForm: {
+      bank_name: '',
+      bank_account_number: '',
+      bank_account_holder: '',
+      qris_image: ''
+    },
     showPosPromo: localStorage.getItem('lndry_show_pos_promo') === '1',
     cloneForm: { target_tenant_id: 'all', copy_services: true, copy_promos: true },
     superGroups: [],
@@ -492,6 +498,12 @@ function laundryApp() {
         this.services = boot.services || [];
         this.settings = boot.settings || {};
         this.settingsForm = { ...this.settings };
+        this.paymentInfoForm = {
+          bank_name: this.settings.bank_name || '',
+          bank_account_number: this.settings.bank_account_number || '',
+          bank_account_holder: this.settings.bank_account_holder || '',
+          qris_image: this.settings.qris_image || ''
+        };
         this.promos = boot.promos || [];
 
         // Pertahankan order lokal yang belum tersinkron agar tidak hilang saat refresh
@@ -665,6 +677,118 @@ function laundryApp() {
         this.notify(err.message, 'error');
       } finally {
         this.loading = false;
+      }
+    },
+
+    async handleQrisFileChange(event) {
+      const file = event?.target?.files?.[0];
+      if (!file) return;
+
+      if (!['image/png', 'image/jpeg', 'image/jpg', 'image/webp'].includes(file.type)) {
+        event.target.value = '';
+        return this.notify('Pilih file gambar berformat PNG, JPG, atau WebP', 'error');
+      }
+
+      try {
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = () => reject(new Error('Gagal membaca file gambar'));
+          reader.onload = () => {
+            const img = new Image();
+            img.onerror = () => reject(new Error('File bukan gambar yang valid'));
+            img.onload = () => {
+              const maxSize = 520;
+              let w = img.width;
+              let h = img.height;
+              if (w > maxSize || h > maxSize) {
+                const ratio = Math.min(maxSize / w, maxSize / h);
+                w = Math.round(w * ratio);
+                h = Math.round(h * ratio);
+              }
+              const canvas = document.createElement('canvas');
+              canvas.width = w;
+              canvas.height = h;
+              const ctx = canvas.getContext('2d');
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fillRect(0, 0, w, h);
+              ctx.drawImage(img, 0, 0, w, h);
+
+              let out = canvas.toDataURL('image/webp', 0.9);
+              if (out.length > 260000) {
+                out = canvas.toDataURL('image/jpeg', 0.88);
+              }
+              if (out.length > 340000) {
+                out = canvas.toDataURL('image/jpeg', 0.72);
+              }
+              resolve(out);
+            };
+            img.src = reader.result;
+          };
+          reader.readAsDataURL(file);
+        });
+
+        if (dataUrl.length > 350000) {
+          event.target.value = '';
+          return this.notify('Ukuran gambar masih terlalu besar, perkecil resolusi gambar QRIS', 'error');
+        }
+
+        this.paymentInfoForm.qris_image = dataUrl;
+        event.target.value = '';
+        this.notify('Gambar QRIS siap disimpan');
+      } catch (err) {
+        event.target.value = '';
+        this.notify(err.message || 'Gagal memproses gambar QRIS', 'error');
+      }
+    },
+
+    removeQrisImage() {
+      this.paymentInfoForm.qris_image = '';
+    },
+
+    async savePaymentInfo() {
+      this.loading = true;
+      try {
+        const res = await this.apiFetch('/api/settings/payment-info', {
+          method: 'PATCH',
+          body: JSON.stringify({
+            bank_name: this.paymentInfoForm.bank_name,
+            bank_account_number: this.paymentInfoForm.bank_account_number,
+            bank_account_holder: this.paymentInfoForm.bank_account_holder,
+            qris_image: this.paymentInfoForm.qris_image
+          })
+        });
+        const saved = res?.bank_name !== undefined ? res : this.paymentInfoForm;
+        this.settings = {
+          ...this.settings,
+          bank_name: saved.bank_name || '',
+          bank_account_number: saved.bank_account_number || '',
+          bank_account_holder: saved.bank_account_holder || '',
+          qris_image: saved.qris_image || ''
+        };
+        this.settingsForm = { ...this.settingsForm, ...saved };
+        this.paymentInfoForm = {
+          bank_name: this.settings.bank_name,
+          bank_account_number: this.settings.bank_account_number,
+          bank_account_holder: this.settings.bank_account_holder,
+          qris_image: this.settings.qris_image
+        };
+        this.saveLocalCache();
+        this.notify('Info rekening & QRIS cabang berhasil disimpan');
+      } catch (err) {
+        this.notify(err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    async copyBankAccount() {
+      const acc = String(this.settings?.bank_account_number || '').trim();
+      if (!acc) return;
+      try {
+        await navigator.clipboard.writeText(acc);
+        this.notify('Nomor rekening disalin');
+      } catch {
+        this.notify('Gagal menyalin otomatis, silakan salin manual', 'error');
       }
     },
 
