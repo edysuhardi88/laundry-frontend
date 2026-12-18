@@ -928,52 +928,14 @@
                     </button>
                   </div>
 
-                  <!-- Form pilih atau ketik kode promo -->
-                  <div x-show="showPosPromo" class="space-y-2 pt-1">
-                    <div x-show="!pos.applied_promo" class="space-y-2">
-                      <select x-show="activePromos.length > 0"
-                              @change="if ($event.target.value) { applyPromoCode($event.target.value); $event.target.value = ''; }"
-                              class="w-full px-2.5 py-2 border border-slate-300 rounded-xl text-xs bg-white text-slate-700 focus:outline-none focus:border-[#6D28D9]">
-                        <option value="">-- Pilih Promo Aktif Outlet --</option>
-                        <template x-for="prm in activePromos" :key="prm.promo_id">
-                          <option :value="prm.code"
-                                  x-text="`${prm.code} - ${prm.name} (${prm.discount_type === 'PERCENT' ? prm.discount_value + '%' : 'Rp' + formatNum(prm.discount_value)})${Number(prm.min_subtotal) > 0 ? ' • Min. Rp' + formatNum(prm.min_subtotal) : ''}`"></option>
-                        </template>
-                      </select>
-
-                      <div class="flex gap-1.5">
-                        <input type="text" x-model="pos.promo_code_input" @keydown.enter.prevent="applyPromoCode()"
-                               placeholder="Atau ketik kode promo..."
-                               class="flex-1 min-w-0 px-3 py-1.5 border border-slate-300 rounded-xl text-xs uppercase bg-white focus:outline-none focus:border-[#6D28D9]" />
-                        <button type="button" @click="applyPromoCode()"
-                                class="px-3.5 py-1.5 bg-[#6D28D9] hover:bg-[#5B21B6] text-white font-semibold rounded-xl text-xs shrink-0 transition">
-                          Pakai
-                        </button>
-                      </div>
-                    </div>
-
-                    <!-- Badge Promo Aktif Terpasang -->
-                    <div x-show="pos.applied_promo" class="space-y-1">
-                      <div class="flex items-center justify-between gap-2 bg-[#EDE9FE] border border-[#C4B5FD] px-3 py-2 rounded-xl">
-                        <div class="min-w-0">
-                          <p class="text-xs font-extrabold text-[#5B21B6] truncate">
-                            🏷️ <span x-text="pos.applied_promo?.code"></span> — <span x-text="pos.applied_promo?.name"></span>
-                          </p>
-                          <p class="text-[11px] text-slate-700">
-                            Diskon <span class="font-bold" x-text="pos.applied_promo?.discount_type === 'PERCENT' ? pos.applied_promo?.discount_value + '%' : 'Rp ' + formatNum(pos.applied_promo?.discount_value)"></span>
-                            <span x-show="posDiscountAmount > 0" class="text-[#0D9488] font-bold" x-text="`(-Rp ${formatNum(posDiscountAmount)})`"></span>
-                          </p>
-                        </div>
-                        <button type="button" @click="removeAppliedPromo()"
-                                class="text-xs font-bold text-rose-600 bg-white hover:bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200 shrink-0 transition">
-                          Lepas
-                        </button>
-                      </div>
-                      <p x-show="posPromoWarning" class="text-[11px] font-semibold text-amber-700 px-1" x-text="posPromoWarning"></p>
-                    </div>
+                  <!-- Pemilih Promo Diskon (dikontrol dari Kelola Outlet → Promo) -->
+                <div x-show="isPromoFeatureEnabled" class="bg-[#F8FAFC] border border-slate-200/90 p-3 rounded-xl space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <label class="text-[11px] font-bold text-slate-700">Kode / Pilihan Promo</label>
+                    <span class="text-[10px] text-slate-400 shrink-0" x-text="activePromos.length + ' aktif'"></span>
                   </div>
-                </div>
 
+                  <!-- Form pilih atau ketik kode promo -->
                   <div x-show="!pos.applied_promo" class="space-y-2">
                     <select x-show="activePromos.length > 0"
                             @change="if ($event.target.value) { applyPromoCode($event.target.value); $event.target.value = ''; }"
@@ -1302,50 +1264,6 @@
                   <p class="text-[11px] text-slate-400 mt-1">
                     <span x-text="reportData.summary.total_orders"></span> transaksi • Sebelumnya: Rp <span x-text="formatNum(reportData.summary.prev_revenue)"></span>
                   </p>
-                </div>
-
-                <!-- Tabel Performa Antar Cabang (Tampil saat mode Semua Cabang) -->
-                <div x-show="reportData.scope === 'all' && (reportData.branch_breakdown || []).length > 1"
-                     class="bg-white p-4 lg:p-5 rounded-2xl border border-slate-200/80 space-y-3 overflow-x-auto">
-                  <div class="flex items-center justify-between">
-                    <h3 class="text-xs lg:text-sm font-bold text-slate-900">Perbandingan Performa Antar Cabang</h3>
-                    <span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#EDE9FE] text-[#5B21B6]"
-                          x-text="`${reportData.branch_count} cabang digabung`"></span>
-                  </div>
-                  <table class="w-full text-xs text-left min-w-[540px]">
-                    <thead class="bg-slate-50 text-slate-600 uppercase text-[10px]">
-                      <tr>
-                        <th class="px-3 py-2 rounded-l-lg">Cabang</th>
-                        <th class="px-3 py-2 text-center">Order</th>
-                        <th class="px-3 py-2 text-right">Pendapatan</th>
-                        <th class="px-3 py-2 text-right">Pengeluaran</th>
-                        <th class="px-3 py-2 text-right">Laba Bersih</th>
-                        <th class="px-3 py-2 text-right rounded-r-lg">Kas / Digital</th>
-                      </tr>
-                    </thead>
-                    <tbody class="divide-y divide-slate-100">
-                      <template x-for="b in (reportData.branch_breakdown || [])" :key="b.tenant_id">
-                        <tr>
-                          <td class="px-3 py-2.5 font-semibold text-slate-900">
-                            <button type="button" @click="filterReportByBranch(b.tenant_id)"
-                                  class="text-left hover:text-[#6D28D9] hover:underline transition"
-                                  x-text="b.shop_name"></button>
-                            <div class="text-[10px] font-mono text-slate-400" x-text="b.tenant_id"></div>
-                          </td>
-                          <td class="px-3 py-2.5 text-center font-semibold text-slate-700" x-text="b.total_orders"></td>
-                          <td class="px-3 py-2.5 text-right font-semibold text-slate-900" x-text="'Rp ' + formatNum(b.gross_revenue)"></td>
-                          <td class="px-3 py-2.5 text-right text-rose-600" x-text="'Rp ' + formatNum(b.total_expenses)"></td>
-                          <td class="px-3 py-2.5 text-right font-bold"
-                              :class="b.net_profit >= 0 ? 'text-[#0D9488]' : 'text-rose-600'"
-                              x-text="'Rp ' + formatNum(b.net_profit)"></td>
-                          <td class="px-3 py-2.5 text-right text-[11px] text-slate-600">
-                            <div x-text="'Tunai: Rp ' + formatNum(b.cash_on_hand)"></div>
-                            <div x-text="'Digital: Rp ' + formatNum(b.cash_in_bank)"></div>
-                          </td>
-                        </tr>
-                      </template>
-                    </tbody>
-                  </table>
                 </div>
 
                 <!-- KPI Total Pengeluaran -->
