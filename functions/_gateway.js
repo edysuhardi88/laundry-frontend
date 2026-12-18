@@ -480,10 +480,27 @@ export async function handleGatewayRequest(request, env) {
       user_id: userRow.user_id,
       username: userRow.username,
       role: userRow.role,
-      full_name: userRow.full_name
+      full_name: userRow.full_name,
+      tenant_id: tenantId
     };
-    const token = await signJWT({ ...userObj, tenant_id: tenantId }, env.JWT_SECRET, 86400);
-    return jsonRes({ ok: true, code: 200, data: { token, user: userObj } }, 200, env);
+    const token = await signJWT(userObj, env.JWT_SECRET, 86400);
+
+    let accessibleTenants = [];
+    try {
+      accessibleTenants = await getAccessibleTenants(env, userRow.user_id, tenantId, userRow.role);
+    } catch (err) {
+      return jsonRes({ ok: false, error: 'Database Error (pastikan SQL Tahap 1 sudah dijalankan): ' + err.message }, 500, env);
+    }
+
+    return jsonRes({
+      ok: true,
+      code: 200,
+      data: {
+        token,
+        user: userObj,
+        accessible_tenants: accessibleTenants
+      }
+    }, 200, env);
   }
 
   // --- VERIFIKASI JWT ---
@@ -491,7 +508,30 @@ export async function handleGatewayRequest(request, env) {
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   const user = await verifyJWT(token, env.JWT_SECRET);
   if (!user) return jsonRes({ ok: false, error: 'Sesi habis atau token tidak valid.' }, 401, env);
-  if (user.tenant_id !== tenantId) return jsonRes({ ok: false, error: 'Token tidak sesuai dengan outlet.' }, 403, env);
+  const primaryTenant = String(user.tenant_id || tenantId).trim().toLowerCase();
+  if (tenantId !== primaryTenant) {
+    if (user.role !== 'OWNER') {
+      return jsonRes({ ok: false, error: 'Akses lintas cabang hanya diizinkan untuk pemilik outlet.' }, 403, env);
+    }
+    try {
+      const allowedList = await getAccessibleTenants(env, user.user_id, primaryTenant, user.role);
+      const isPermitted = allowedList.some((t) => t.tenant_id === tenantId);
+      if (!isPermitted) {
+        return jsonRes({ ok: false, error: `Anda tidak memiliki izin mengakses cabang "${tenantId}".` }, 403, env);
+      }
+    } catch (err) {
+      return jsonRes({ ok: false, error: 'Database Error (pastikan SQL Tahap 1 sudah dijalankan): ' + err.message }, 500, env);
+    }
+  }
+
+  if (method === 'GET' && path === '/api/auth/tenants') {
+    try {
+      const list = await getAccessibleTenants(env, user.user_id, primaryTenant, user.role);
+      return jsonRes({ ok: true, code: 200, data: list }, 200, env);
+    } catch (err) {
+      return jsonRes({ ok: false, error: 'Database Error (pastikan SQL Tahap 1 sudah dijalankan): ' + err.message }, 500, env);
+    }
+  }
 
   const requireOwner = () => user.role !== 'OWNER' ? jsonRes({ ok: false, error: 'Akses khusus Owner.' }, 403, env) : null;
 
