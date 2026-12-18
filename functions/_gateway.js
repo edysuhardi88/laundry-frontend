@@ -565,13 +565,21 @@ export async function handleGatewayRequest(request, env) {
           shop_address: '',
           shop_wa: '',
           receipt_footer: '',
-          show_promo_on_pos: 1
+          show_promo_on_pos: 1,
+          bank_name: '',
+          bank_account_number: '',
+          bank_account_holder: '',
+          qris_image: ''
         };
         const settings = {
           ...rawSettings,
           show_promo_on_pos: rawSettings.show_promo_on_pos === undefined || rawSettings.show_promo_on_pos === null
             ? true
-            : Number(rawSettings.show_promo_on_pos) !== 0
+            : Number(rawSettings.show_promo_on_pos) !== 0,
+          bank_name: String(rawSettings.bank_name || ''),
+          bank_account_number: String(rawSettings.bank_account_number || ''),
+          bank_account_holder: String(rawSettings.bank_account_holder || ''),
+          qris_image: String(rawSettings.qris_image || '')
         };
         const orders = (ordRes.results || []).map(formatOrderRow);
         const promos = (prmRes.results || []).map((p) => ({ ...p, is_active: Boolean(p.is_active) }));
@@ -1169,6 +1177,49 @@ export async function handleGatewayRequest(request, env) {
         ).bind(tenantId, tenantId, showFlag).run();
 
         return jsonRes({ ok: true, code: 200, data: { show_promo_on_pos: Boolean(showFlag) } }, 200, env);
+      }
+
+      // --- ATUR NOMOR REKENING & GAMBAR QRIS PER CABANG (OWNER) ---
+      if (method === 'PATCH' && path === '/api/settings/payment-info') {
+        const denied = requireOwner();
+        if (denied) return denied;
+
+        const bankName = String(payload.bank_name || '').trim().slice(0, 60);
+        const bankAccountNumber = String(payload.bank_account_number || '').trim().slice(0, 60);
+        const bankAccountHolder = String(payload.bank_account_holder || '').trim().slice(0, 100);
+        const qrisImage = String(payload.qris_image || '').trim();
+
+        if (qrisImage) {
+          const isValidDataImg = /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(qrisImage);
+          const isValidHttps = /^https:\/\/[^\s]+$/i.test(qrisImage);
+          if (!isValidDataImg && !isValidHttps) {
+            return jsonRes({ ok: false, error: 'Format gambar QRIS tidak valid. Unggah file PNG, JPG, atau WebP.' }, 400, env);
+          }
+          if (qrisImage.length > 350000) {
+            return jsonRes({ ok: false, error: 'Ukuran gambar QRIS terlalu besar. Gunakan gambar beresolusi lebih kecil.' }, 400, env);
+          }
+        }
+
+        await env.DB.prepare(
+          `INSERT INTO settings (tenant_id, shop_name, shop_address, shop_wa, receipt_footer, show_promo_on_pos, bank_name, bank_account_number, bank_account_holder, qris_image)
+           VALUES (?, ?, '', '', '', 1, ?, ?, ?, ?)
+           ON CONFLICT(tenant_id) DO UPDATE SET
+             bank_name = excluded.bank_name,
+             bank_account_number = excluded.bank_account_number,
+             bank_account_holder = excluded.bank_account_holder,
+             qris_image = excluded.qris_image`
+        ).bind(tenantId, tenantId, bankName, bankAccountNumber, bankAccountHolder, qrisImage).run();
+
+        return jsonRes({
+          ok: true,
+          code: 200,
+          data: {
+            bank_name: bankName,
+            bank_account_number: bankAccountNumber,
+            bank_account_holder: bankAccountHolder,
+            qris_image: qrisImage
+          }
+        }, 200, env);
       }
 
       // --- SALIN LAYANAN & PROMO KE CABANG LAIN (OWNER) ---
