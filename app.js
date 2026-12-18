@@ -108,6 +108,13 @@ function laundryApp() {
       end_date: new Date().toISOString().slice(0, 10)
     },
     reportData: null,
+    // State Multi-Outlet
+    accessibleTenants: (() => {
+      try { return JSON.parse(localStorage.getItem('lndry_accessible_tenants') || '[]'); } catch { return []; }
+    })(),
+    reportScope: 'current', // current | all
+    cloneForm: { target_tenant_id: 'all', copy_services: true, copy_promos: true },
+    superGroups: [],
     reportTrendMode: 'daily',
     trendChartInstance: null,
     expenseChartInstance: null,
@@ -141,14 +148,18 @@ function laundryApp() {
       owner_name: '',
       owner_username: '',
       owner_password: '',
-      valid_days: 30
+      valid_days: 30,
+      group_id: '',
+      group_name: ''
     },
     editTenantModal: {
       open: false,
       tenant_id: '',
       shop_name: '',
       status: 'active',
-      expired_at: ''
+      expired_at: '',
+      group_id: '',
+      group_name: ''
     },
     superUserModal: {
       open: false,
@@ -216,6 +227,9 @@ function laundryApp() {
         if (this.isOnline && this.outboxQueue.length > 0) {
           this.syncOutbox();
         }
+        if (this.isOnline && this.user?.role === 'OWNER') {
+          this.refreshAccessibleTenants();
+        }
       }
     },
 
@@ -273,6 +287,8 @@ function laundryApp() {
         localStorage.setItem('lndry_tenant', cleanTenant);
         localStorage.setItem('lndry_token', result.token);
         localStorage.setItem('lndry_user', JSON.stringify(result.user));
+        this.accessibleTenants = result.accessible_tenants || [{ tenant_id: cleanTenant, shop_name: cleanTenant }];
+        localStorage.setItem('lndry_accessible_tenants', JSON.stringify(this.accessibleTenants));
 
         this.loginForm.password = '';
         this.view = 'pos';
@@ -290,6 +306,9 @@ function laundryApp() {
       this.user = null;
       localStorage.removeItem('lndry_token');
       localStorage.removeItem('lndry_user');
+      this.accessibleTenants = [];
+      this.reportScope = 'current';
+      localStorage.removeItem('lndry_accessible_tenants');
       this.view = 'login';
     },
 
@@ -1210,6 +1229,87 @@ function laundryApp() {
       }
     },
 
+    // --- MULTI-OUTLET: PINDAH CABANG & SALIN MASTER ---
+    get otherBranches() {
+      return (this.accessibleTenants || []).filter((t) => t.tenant_id !== this.tenantId);
+    },
+
+    async refreshAccessibleTenants() {
+      try {
+        const list = await this.apiFetch('/api/auth/tenants');
+        if (Array.isArray(list) && list.length > 0) {
+          this.accessibleTenants = list;
+          localStorage.setItem('lndry_accessible_tenants', JSON.stringify(list));
+        }
+      } catch {}
+    },
+
+    async switchBranch(newTenantId) {
+      const targetId = String(newTenantId || '').trim().toLowerCase();
+      if (!targetId || targetId === this.tenantId) return;
+
+      if (this.pos.cart.length > 0 && !confirm('Keranjang kasir saat ini akan dikosongkan saat berpindah cabang. Lanjutkan?')) {
+        return;
+      }
+
+      const pendingCount = this.outboxQueue.length;
+      this.tenantId = targetId;
+      localStorage.setItem('lndry_tenant_id', targetId);
+
+      // Reset state sementara agar data antar cabang tidak tercampur
+      this.pos.cart = [];
+      this.pos.selectedServiceId = '';
+      this.pos.discount_input = 0;
+      this.pos.promo_code_input = '';
+      this.pos.applied_promo = null;
+      this.pos.paid_amount = 0;
+      this.customers = [];
+      this.reportData = null;
+      this.orders = [];
+      this.services = [];
+      this.promos = [];
+
+      this.loadOutboxFromStorage();
+      await this.bootstrapData();
+
+      if (this.isOnline && this.outboxQueue.length > 0) {
+        this.syncOutbox();
+      }
+      if (this.view === 'report' && this.user?.role === 'OWNER') {
+        await this.loadReport();
+      }
+
+      const targetInfo = this.accessibleTenants.find((t) => t.tenant_id === targetId);
+      const label = targetInfo ? targetInfo.shop_name : targetId;
+      this.notify(
+        pendingCount > 0
+          ? `Berpindah ke ${label} (${pendingCount} data offline cabang lama tetap tersimpan aman)`
+          : `Berpindah ke cabang: ${label}`
+      );
+    },
+
+    async cloneMasterToBranches() {
+      if (!this.cloneForm.copy_services && !this.cloneForm.copy_promos) {
+        return this.notify('Pilih layanan dan/atau promo yang ingin disalin', 'error');
+      }
+      if (!confirm('Salin layanan/promo yang belum ada ke cabang tujuan? Data yang sudah sama tidak akan ditimpa.')) return;
+
+      this.loading = true;
+      try {
+        const res = await this.apiFetch('/api/owner/clone-master', {
+          method: 'POST',
+          body: JSON.stringify(this.cloneForm)
+        });
+        this.notify(
+          `Selesai: ${res.services_copied} layanan & ${res.promos_copied} promo disalin ke ${res.target_count} cabang`
+        );
+      } catch (err) {
+        this.notify(err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+
     // --- LAPORAN OWNER, GRAFIK, PDF & EXCEL ---
     setQuickReportRange(preset) {
       const now = new Date();
@@ -1246,7 +1346,8 @@ function laundryApp() {
     async loadReport() {
       this.loading = true;
       try {
-        const q = `start_date=${this.reportFilter.start_date}&end_date=${this.reportFilter.end_date}`;
+        const scope = this.accessibleTenants.length > 1 ? this.reportScope : 'current';
+        const q = `start_date=${this.reportFilter.start_date}&end_date=${this.reportFilter.end_date}&scope=${scope}`;
         this.reportData = await this.apiFetch(`/api/report?${q}`);
         this.$nextTick(() => {
           setTimeout(() => this.renderReportCharts(), 60);
@@ -1403,7 +1504,10 @@ function laundryApp() {
       const { jsPDF } = window.jspdf;
       const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
       const rd = this.reportData;
-      const shopName = (this.settings.shop_name || 'LAUNDRYPOS OUTLET').toUpperCase();
+      const isAll = rd.scope === 'all';
+      const shopName = isAll
+        ? `${(this.settings.shop_name || 'LAUNDRYPOS').toUpperCase()} — KONSOLIDASI ${rd.branch_count} CABANG`
+        : (this.settings.shop_name || 'LAUNDRYPOS OUTLET').toUpperCase();
       const shopAddr = this.settings.shop_address || 'Alamat Outlet Belum Diatur';
       const shopWa = this.settings.shop_wa ? `WhatsApp: ${this.settings.shop_wa}` : '';
       const periodText = `${this.reportFilter.start_date} s/d ${this.reportFilter.end_date}`;
@@ -1491,6 +1595,26 @@ function laundryApp() {
         columnStyles: { 1: { halign: 'right', cellWidth: 52 } },
         margin: { left: 14, right: 14 }
       });
+
+      if (isAll && Array.isArray(rd.branch_breakdown) && rd.branch_breakdown.length > 1) {
+        doc.autoTable({
+          startY: doc.lastAutoTable.finalY + 6,
+          head: [['PERFORMA PER CABANG', 'Order', 'Pendapatan', 'Biaya', 'Laba Bersih']],
+          body: rd.branch_breakdown.map((b) => [
+            `${b.shop_name} (${b.tenant_id})`,
+            b.total_orders,
+            rp(b.gross_revenue),
+            rp(b.total_expenses),
+            rp(b.net_profit)
+          ]),
+          theme: 'striped',
+          headStyles: { fillColor: [51, 65, 85], textColor: 255, fontSize: 8.5 },
+          bodyStyles: { fontSize: 8, textColor: [30, 41, 59] },
+          alternateRowStyles: { fillColor: [248, 250, 252] },
+          columnStyles: { 1: { halign: 'center' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } },
+          margin: { left: 14, right: 14 }
+        });
+      }
 
       // 4. TABEL RINCIAN PENGELUARAN
       const expRows = (rd.expense_items || []).map((e, i) => [
@@ -1621,6 +1745,21 @@ function laundryApp() {
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(orderRows.length ? orderRows : [{ Info: 'Tidak ada data transaksi' }]), 'Raw_Transaksi');
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(expenseRows.length ? expenseRows : [{ Info: 'Tidak ada data pengeluaran' }]), 'Raw_Pengeluaran');
 
+      if (Array.isArray(rd.branch_breakdown) && rd.branch_breakdown.length > 1) {
+        const branchRows = rd.branch_breakdown.map((b) => ({
+          'Kode Outlet': b.tenant_id,
+          'Nama Cabang': b.shop_name,
+          'Jumlah Order': b.total_orders,
+          'Pendapatan (Rp)': b.gross_revenue,
+          'Pengeluaran (Rp)': b.total_expenses,
+          'Laba Bersih (Rp)': b.net_profit,
+          'Kas Laci (Rp)': b.cash_on_hand,
+          'Dana Digital (Rp)': b.cash_in_bank,
+          'Piutang (Rp)': b.receivables
+        }));
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(branchRows), 'Performa_Cabang');
+      }
+      
       XLSX.writeFile(wb, `Audit-Keuangan-${this.tenantId}-${this.reportFilter.start_date}_sd_${this.reportFilter.end_date}.xlsx`);
       this.notify('File Excel (.xlsx) siap audit berhasil diunduh');
     },
@@ -1928,6 +2067,7 @@ function laundryApp() {
         const data = await this.superFetch('/api/super/overview');
         this.superTenants = data.tenants || [];
         this.superUsers = data.users || [];
+        this.superGroups = data.groups || [];
       } catch (err) {
         this.notify(err.message, 'error');
       } finally {
@@ -1993,7 +2133,9 @@ function laundryApp() {
           owner_name: '',
           owner_username: '',
           owner_password: '',
-          valid_days: 30
+          valid_days: 30,
+          group_id: '',
+          group_name: ''
         };
         await this.loadSuperOverview();
         this.notify('Outlet & akun Owner baru berhasil dibuat');
@@ -2010,7 +2152,9 @@ function laundryApp() {
         tenant_id: t.tenant_id,
         shop_name: t.shop_name,
         status: t.status || 'active',
-        expired_at: t.expired_at ? String(t.expired_at).slice(0, 10) : new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)
+        expired_at: t.expired_at ? String(t.expired_at).slice(0, 10) : new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+        group_id: t.group_id || '',
+        group_name: t.group_name || ''
       };
     },
 
@@ -2030,7 +2174,9 @@ function laundryApp() {
             tenant_id: this.editTenantModal.tenant_id,
             shop_name: this.editTenantModal.shop_name,
             status: this.editTenantModal.status,
-            expired_at: this.editTenantModal.expired_at
+            expired_at: this.editTenantModal.expired_at,
+            group_id: this.editTenantModal.group_id,
+            group_name: this.editTenantModal.group_name
           })
         });
         this.editTenantModal.open = false;
