@@ -268,6 +268,24 @@
                      class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:outline-none focus:border-[#6D28D9]" />
             </div>
 
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-[11px] font-medium text-slate-600 mb-1">Kode Grup Cabang</label>
+                <input type="text" x-model="newTenantForm.group_id" list="superGroupList" placeholder="grup_berkah"
+                       class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-mono lowercase focus:outline-none focus:border-[#6D28D9]" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-medium text-slate-600 mb-1">Nama Grup Usaha</label>
+                <input type="text" x-model="newTenantForm.group_name" placeholder="Berkah Group"
+                       class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:outline-none focus:border-[#6D28D9]" />
+              </div>
+            </div>
+            <datalist id="superGroupList">
+              <template x-for="g in superGroups" :key="g.group_id">
+                <option :value="g.group_id" x-text="g.group_name"></option>
+              </template>
+            </datalist>
+
             <div class="pt-2 border-t border-slate-100 space-y-2.5">
               <p class="text-[11px] font-bold text-[#5B21B6]">Akun Pemilik (Owner) Awal</p>
               <input type="text" x-model="newTenantForm.owner_name" placeholder="Nama Lengkap Pemilik *"
@@ -306,6 +324,9 @@
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-bold"
                           :class="(t.status === 'active' && !isTenantExpired(t.expired_at)) ? 'bg-teal-50 text-[#0D9488]' : 'bg-rose-50 text-rose-600'"
                           x-text="t.status !== 'active' ? 'SUSPENDED' : (isTenantExpired(t.expired_at) ? 'EXPIRED' : 'AKTIF')"></span>
+                    <span x-show="t.group_id"
+                          class="px-2 py-0.5 rounded bg-[#EDE9FE] text-[#5B21B6] text-[10px] font-bold"
+                          x-text="`Grup: ${t.group_name || t.group_id}`"></span>
                   </div>
 
                   <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
@@ -418,6 +439,19 @@
           <label class="block text-xs text-slate-500 mb-1">Nama Usaha Laundry</label>
           <input type="text" x-model="editTenantModal.shop_name"
                  class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-[#6D28D9]" />
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs text-slate-500 mb-1">Kode Grup Cabang</label>
+            <input type="text" x-model="editTenantModal.group_id" list="superGroupList" placeholder="Kosongkan jika tunggal"
+                   class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-mono lowercase focus:outline-none focus:border-[#6D28D9]" />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-500 mb-1">Nama Grup Usaha</label>
+            <input type="text" x-model="editTenantModal.group_name" placeholder="Nama pemilik / grup"
+                   class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-[#6D28D9]" />
+          </div>
         </div>
 
         <div class="grid grid-cols-2 gap-2.5">
@@ -670,6 +704,18 @@
             <span>Kelola Outlet</span>
           </button>
         </nav>
+
+        <!-- Pemilih Cabang Khusus Owner Multi-Outlet (Desktop) -->
+        <div x-show="user?.role === 'OWNER' && accessibleTenants.length > 1" class="px-3 py-2">
+          <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Cabang Aktif</label>
+          <select :value="tenantId" @change="switchBranch($event.target.value)"
+                  class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#6D28D9]">
+            <template x-for="b in accessibleTenants" :key="b.tenant_id">
+              <option :value="b.tenant_id" x-text="`${b.shop_name} (${b.tenant_id})`"></option>
+            </template>
+          </select>
+        </div>
+        
       </div>
 
       <div class="p-3 border-t border-slate-100 space-y-2">
@@ -727,6 +773,18 @@
                 class="px-3 py-1 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white font-semibold text-[11px] transition">
           ↻ Sinkronkan Sekarang
         </button>
+      </div>
+
+      <!-- Pemilih Cabang Khusus Owner Multi-Outlet (Ponsel) -->
+      <div x-show="user?.role === 'OWNER' && accessibleTenants.length > 1"
+           class="lg:hidden px-4 py-2.5 bg-white border-b border-slate-200/80 flex items-center gap-2.5">
+        <label class="text-[11px] font-bold text-slate-500 shrink-0">Cabang:</label>
+        <select :value="tenantId" @change="switchBranch($event.target.value)"
+                class="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#6D28D9]">
+          <template x-for="b in accessibleTenants" :key="b.tenant_id">
+            <option :value="b.tenant_id" x-text="`${b.shop_name} (${b.tenant_id})`"></option>
+          </template>
+        </select>
       </div>
       <div class="max-w-7xl mx-auto">
 
@@ -1162,6 +1220,48 @@
                   </p>
                 </div>
 
+                <!-- Tabel Performa Antar Cabang (Tampil saat mode Semua Cabang) -->
+                <div x-show="reportData.scope === 'all' && (reportData.branch_breakdown || []).length > 1"
+                     class="bg-white p-4 lg:p-5 rounded-2xl border border-slate-200/80 space-y-3 overflow-x-auto">
+                  <div class="flex items-center justify-between">
+                    <h3 class="text-xs lg:text-sm font-bold text-slate-900">Perbandingan Performa Antar Cabang</h3>
+                    <span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#EDE9FE] text-[#5B21B6]"
+                          x-text="`${reportData.branch_count} cabang digabung`"></span>
+                  </div>
+                  <table class="w-full text-xs text-left min-w-[540px]">
+                    <thead class="bg-slate-50 text-slate-600 uppercase text-[10px]">
+                      <tr>
+                        <th class="px-3 py-2 rounded-l-lg">Cabang</th>
+                        <th class="px-3 py-2 text-center">Order</th>
+                        <th class="px-3 py-2 text-right">Pendapatan</th>
+                        <th class="px-3 py-2 text-right">Pengeluaran</th>
+                        <th class="px-3 py-2 text-right">Laba Bersih</th>
+                        <th class="px-3 py-2 text-right rounded-r-lg">Kas / Digital</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                      <template x-for="b in (reportData.branch_breakdown || [])" :key="b.tenant_id">
+                        <tr>
+                          <td class="px-3 py-2.5 font-semibold text-slate-900">
+                            <div x-text="b.shop_name"></div>
+                            <div class="text-[10px] font-mono text-slate-400" x-text="b.tenant_id"></div>
+                          </td>
+                          <td class="px-3 py-2.5 text-center font-semibold text-slate-700" x-text="b.total_orders"></td>
+                          <td class="px-3 py-2.5 text-right font-semibold text-slate-900" x-text="'Rp ' + formatNum(b.gross_revenue)"></td>
+                          <td class="px-3 py-2.5 text-right text-rose-600" x-text="'Rp ' + formatNum(b.total_expenses)"></td>
+                          <td class="px-3 py-2.5 text-right font-bold"
+                              :class="b.net_profit >= 0 ? 'text-[#0D9488]' : 'text-rose-600'"
+                              x-text="'Rp ' + formatNum(b.net_profit)"></td>
+                          <td class="px-3 py-2.5 text-right text-[11px] text-slate-600">
+                            <div x-text="'Tunai: Rp ' + formatNum(b.cash_on_hand)"></div>
+                            <div x-text="'Digital: Rp ' + formatNum(b.cash_in_bank)"></div>
+                          </td>
+                        </tr>
+                      </template>
+                    </tbody>
+                  </table>
+                </div>
+
                 <!-- KPI Total Pengeluaran -->
                 <div class="bg-white p-4 lg:p-5 rounded-2xl border border-slate-200/80 shadow-sm">
                   <div class="flex items-center justify-between">
@@ -1377,6 +1477,34 @@
                     class="py-2 rounded-xl text-xs transition">Info Toko</button>
             <button @click="adminTab = 'users'; loadStaffUsers()" :class="adminTab === 'users' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-600 font-medium'"
                     class="py-2 rounded-xl text-xs transition">Akun Staf</button>
+          </div>
+
+          <!-- Panel Salin Layanan & Promo ke Cabang Lain -->
+          <div x-show="otherBranches.length > 0"
+               class="bg-white p-4 rounded-2xl border border-[#DDD6FE] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div>
+              <h3 class="text-xs font-bold text-[#5B21B6]">Salin Master Data ke Cabang Lain</h3>
+              <p class="text-[11px] text-slate-500">Salin daftar layanan &amp; promo yang belum ada tanpa menimpa data di cabang tujuan</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2.5 text-xs">
+              <label class="flex items-center gap-1.5 text-slate-700 font-medium">
+                <input type="checkbox" x-model="cloneForm.copy_services" class="rounded text-[#6D28D9]" /> Layanan
+              </label>
+              <label class="flex items-center gap-1.5 text-slate-700 font-medium">
+                <input type="checkbox" x-model="cloneForm.copy_promos" class="rounded text-[#6D28D9]" /> Promo
+              </label>
+              <select x-model="cloneForm.target_tenant_id"
+                      class="px-2.5 py-1.5 border border-slate-300 rounded-xl bg-white text-xs focus:outline-none focus:border-[#6D28D9]">
+                <option value="all">Semua Cabang Lain</option>
+                <template x-for="ob in otherBranches" :key="ob.tenant_id">
+                  <option :value="ob.tenant_id" x-text="ob.shop_name"></option>
+                </template>
+              </select>
+              <button @click="cloneMasterToBranches()"
+                      class="px-3.5 py-1.5 bg-[#6D28D9] hover:bg-[#5B21B6] text-white font-semibold rounded-xl text-xs transition">
+                Salin Sekarang
+              </button>
+            </div>
           </div>
 
           <!-- Kelola Layanan -->
