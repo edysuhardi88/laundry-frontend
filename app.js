@@ -113,6 +113,8 @@ function laundryApp() {
       try { return JSON.parse(localStorage.getItem('lndry_accessible_tenants') || '[]'); } catch { return []; }
     })(),
     reportScope: 'current', // current | all
+    reportBranchFilter: 'current', // 'current' | 'all' | tenant_id spesifik
+    showPosPromo: localStorage.getItem('lndry_show_pos_promo') === '1',
     cloneForm: { target_tenant_id: 'all', copy_services: true, copy_promos: true },
     superGroups: [],
     reportTrendMode: 'daily',
@@ -361,6 +363,9 @@ function laundryApp() {
         this.services = cached.services || [];
         this.settings = cached.settings || {};
         this.settingsForm = { ...this.settings };
+        if (!this.isPromoFeatureEnabled && this.pos.applied_promo) {
+          this.removeAppliedPromo();
+        }
         this.orders = cached.orders || [];
         this.promos = cached.promos || [];
         this.lastSyncedAt = cached.synced_at || '';
@@ -621,6 +626,45 @@ function laundryApp() {
         this.pos.paid_amount = 0;
       } else if (Number(this.pos.paid_amount) === 0 && this.posGrandTotal > 0) {
         this.pos.paid_amount = this.posGrandTotal;
+      }
+    },
+
+    get isPromoFeatureEnabled() {
+      const val = this.settings?.show_promo_on_pos;
+      if (val === undefined || val === null) return true;
+      return val === true || val === 1 || String(val) === '1' || String(val).toLowerCase() === 'true';
+    },
+
+    togglePosPromoPanel() {
+      this.showPosPromo = !this.showPosPromo;
+      localStorage.setItem('lndry_show_pos_promo', this.showPosPromo ? '1' : '0');
+    },
+
+    async toggleShowPromoOnPos() {
+      const nextVal = !this.isPromoFeatureEnabled;
+      this.loading = true;
+      try {
+        await this.apiFetch('/api/settings/promo-visibility', {
+          method: 'PATCH',
+          body: JSON.stringify({ show_promo_on_pos: nextVal })
+        });
+        this.settings = { ...this.settings, show_promo_on_pos: nextVal };
+        this.settingsForm = { ...this.settingsForm, show_promo_on_pos: nextVal };
+        if (!nextVal) {
+          if (this.pos.applied_promo) this.removeAppliedPromo();
+          this.showPosPromo = false;
+          localStorage.setItem('lndry_show_pos_promo', '0');
+        }
+        this.saveLocalCache();
+        this.notify(
+          nextVal
+            ? 'Fitur kode dan pilihan promo ditampilkan di halaman kasir'
+            : 'Fitur kode dan pilihan promo disembunyikan dari halaman kasir'
+        );
+      } catch (err) {
+        this.notify(err.message, 'error');
+      } finally {
+        this.loading = false;
       }
     },
 
@@ -1265,6 +1309,8 @@ function laundryApp() {
       this.pos.paid_amount = 0;
       this.customers = [];
       this.reportData = null;
+      this.reportBranchFilter = 'current';
+      this.reportScope = 'current';
       this.orders = [];
       this.services = [];
       this.promos = [];
@@ -1343,12 +1389,20 @@ function laundryApp() {
       };
     },
 
+    filterReportByBranch(branchId) {
+      this.reportBranchFilter = branchId || 'all';
+      this.loadReport();
+    },
+
     async loadReport() {
       this.loading = true;
       try {
-        const scope = this.accessibleTenants.length > 1 ? this.reportScope : 'current';
-        const q = `start_date=${this.reportFilter.start_date}&end_date=${this.reportFilter.end_date}&scope=${scope}`;
-        this.reportData = await this.apiFetch(`/api/report?${q}`);
+        const selected = this.reportBranchFilter || 'current';
+        const resolvedBranch = selected === 'current' ? this.tenantId : selected;
+        const scope = resolvedBranch === 'all' ? 'all' : 'current';
+        this.reportScope = scope;
+
+        const q = `start_date=${this.reportFilter.start_date}&end_date=${this.reportFilter.end_date}&scope=${scope}&branch_id=${encodeURIComponent(resolvedBranch)}`; this.reportData = await this.apiFetch(`/api/report?${q}`);
         this.$nextTick(() => {
           setTimeout(() => this.renderReportCharts(), 60);
         });
@@ -1504,13 +1558,11 @@ function laundryApp() {
       const { jsPDF } = window.jspdf;
       const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
       const rd = this.reportData;
-      const isAll = rd.scope === 'all';
+      const isAll = rd.scope === 'all' || rd.selected_branch === 'all';
+      const branchLabel = rd.selected_branch_name || this.settings.shop_name || this.tenantId;
       const shopName = isAll
-        ? `${(this.settings.shop_name || 'LAUNDRYPOS').toUpperCase()} — KONSOLIDASI ${rd.branch_count} CABANG`
-        : (this.settings.shop_name || 'LAUNDRYPOS OUTLET').toUpperCase();
-      const shopAddr = this.settings.shop_address || 'Alamat Outlet Belum Diatur';
-      const shopWa = this.settings.shop_wa ? `WhatsApp: ${this.settings.shop_wa}` : '';
-      const periodText = `${this.reportFilter.start_date} s/d ${this.reportFilter.end_date}`;
+        ? `${(this.settings.shop_name || 'LAUNDRYPOS').toUpperCase()} — KONSOLIDASI ${rd.branch_count} CABANG` : String(branchLabel).toUpperCase(); const shopAddr = this.settings.shop_address \vert{}\vert{} 'Alamat Outlet Belum Diatur'; const shopWa = this.settings.shop_wa ? `WhatsApp: ${this.settings.shop_wa}` : '';
+      const periodText = `${this.reportFilter.start_date} s/d${this.reportFilter.end_date}`;
 
       // 1. KOP SURAT A4
       doc.setFillColor(91, 33, 182);
@@ -1539,7 +1591,10 @@ function laundryApp() {
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(9);
       doc.setTextColor(71, 85, 105);
-      doc.text(`Periode Laporan: ${periodText}   |   Kode Outlet: ${this.tenantId}`, 105, 43, { align: 'center' });
+      const outletInfo = isAll
+        ? `Cakupan: ${rd.branch_count} Cabang`
+        : `Kode Outlet: ${rd.selected_branch || this.tenantId}`;
+      doc.text(`Periode Laporan: ${periodText}   |   ${outletInfo}`, 105, 43, { align: 'center' });
 
       const rp = (n) => 'Rp ' + Number(n || 0).toLocaleString('id-ID');
       const revCat = rd.income_statement?.revenue_by_category || {};
@@ -1679,13 +1734,15 @@ function laundryApp() {
       }
 
       const rd = this.reportData;
+      const branchLabel = rd.selected_branch_name || this.settings.shop_name || this.tenantId;
+      const fileTag = rd.selected_branch === 'all' ? 'SEMUA-CABANG' : (rd.selected_branch || this.tenantId);
       const revCat = rd.income_statement?.revenue_by_category || {};
       const opex = rd.income_statement?.opex_buckets || {};
       const cf = rd.cash_flow || {};
 
       // Sheet 1: Ringkasan Laba Rugi & Arus Kas
       const summarySheetData = [
-        ['LAPORAN KEUANGAN OUTLET', this.settings.shop_name || this.tenantId],
+        ['LAPORAN KEUANGAN OUTLET', branchLabel],
         ['Periode', `${this.reportFilter.start_date} s/d ${this.reportFilter.end_date}`],
         [],
         ['LAPORAN LABA RUGI', 'NOMINAL (RP)'],
@@ -1760,7 +1817,7 @@ function laundryApp() {
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(branchRows), 'Performa_Cabang');
       }
       
-      XLSX.writeFile(wb, `Audit-Keuangan-${this.tenantId}-${this.reportFilter.start_date}_sd_${this.reportFilter.end_date}.xlsx`);
+      XLSX.writeFile(wb, `Audit-Keuangan-${fileTag}-${this.reportFilter.start_date}_sd_${this.reportFilter.end_date}.xlsx`);
       this.notify('File Excel (.xlsx) siap audit berhasil diunduh');
     },
 
