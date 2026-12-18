@@ -468,6 +468,45 @@ export async function handleGatewayRequest(request, env) {
   const { tenantId, error: tenantErr, status: tenantStatus } = await resolveTenant(headerTenant, env);
   if (tenantErr) return jsonRes({ ok: false, error: tenantErr }, tenantStatus, env);
 
+  // --- HEALTH CHECK API & DATABASE D1 (PUBLIK, TANPA LOGIN) ---
+      if ((method === 'GET' || method === 'HEAD') && path === '/api/health') {
+        const startedAt = Date.now();
+        let res;
+
+        try {
+          if (!env.DB) {
+            throw new Error('Binding D1 (env.DB) tidak ditemukan');
+          }
+          await env.DB.prepare('SELECT 1 AS alive').first();
+          const latencyMs = Date.now() - startedAt;
+
+          res = jsonRes({
+            ok: true,
+            status: 'ok',
+            service: 'laundrypos-api',
+            database: 'connected',
+            latency_ms: latencyMs,
+            timestamp: new Date().toISOString()
+          }, 200, env);
+        } catch (err) {
+          console.error('[HEALTH_CHECK_ERROR]', err);
+          res = jsonRes({
+            ok: false,
+            status: 'error',
+            service: 'laundrypos-api',
+            database: 'disconnected',
+            error: 'Koneksi database bermasalah',
+            timestamp: new Date().toISOString()
+          }, 503, env);
+        }
+
+        res.headers.set('Cache-Control', 'no-store');
+        if (method === 'HEAD') {
+          return new Response(null, { status: res.status, headers: res.headers });
+        }
+        return res;
+      }
+
   // --- LOGIN ---
   if (method === 'POST' && path === '/api/login') {
     let payload;
