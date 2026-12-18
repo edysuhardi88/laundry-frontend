@@ -560,7 +560,19 @@ export async function handleGatewayRequest(request, env) {
         ]);
 
         const services = (srvRes.results || []).map((s) => ({ ...s, is_active: Boolean(s.is_active) }));
-        const settings = (cfgRow.results && cfgRow.results[0]) || { shop_name: 'LaundryPOS', shop_address: '', shop_wa: '', receipt_footer: '' };
+        const rawSettings = (cfgRow.results && cfgRow.results[0]) || {
+          shop_name: 'LaundryPOS',
+          shop_address: '',
+          shop_wa: '',
+          receipt_footer: '',
+          show_promo_on_pos: 1
+        };
+        const settings = {
+          ...rawSettings,
+          show_promo_on_pos: rawSettings.show_promo_on_pos === undefined || rawSettings.show_promo_on_pos === null
+            ? true
+            : Number(rawSettings.show_promo_on_pos) !== 0
+        };
         const orders = (ordRes.results || []).map(formatOrderRow);
         const promos = (prmRes.results || []).map((p) => ({ ...p, is_active: Boolean(p.is_active) }));
 
@@ -615,13 +627,35 @@ export async function handleGatewayRequest(request, env) {
 
         const startDate = url.searchParams.get('start_date') || '2000-01-01';
         const endDate = url.searchParams.get('end_date') || '2099-12-31';
-        const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'current';
+        const scopeParam = url.searchParams.get('scope') === 'all' ? 'all' : 'current';
+        const rawBranch = String(url.searchParams.get('branch_id') || '').trim().toLowerCase();
 
         const allowedTenants = await getAccessibleTenants(env, user.user_id, user.tenant_id || tenantId, user.role);
         const branchNameMap = new Map(allowedTenants.map((t) => [t.tenant_id, t.shop_name]));
-        const targetIds = scope === 'all' && allowedTenants.length > 0
-          ? allowedTenants.map((t) => t.tenant_id)
-          : [tenantId];
+        const allowedIds = new Set(allowedTenants.map((t) => t.tenant_id));
+
+        let targetIds = [tenantId];
+        let scope = 'current';
+        let selectedBranch = tenantId;
+
+        if (rawBranch === 'all' || (!rawBranch && scopeParam === 'all')) {
+          if (allowedTenants.length > 0) {
+            targetIds = allowedTenants.map((t) => t.tenant_id);
+            scope = 'all';
+            selectedBranch = 'all';
+          }
+        } else if (rawBranch) {
+          if (!allowedIds.has(rawBranch)) {
+            return jsonRes({ ok: false, error: `Anda tidak memiliki izin melihat laporan cabang "${rawBranch}".` }, 403, env);
+          }
+          targetIds = [rawBranch];
+          scope = 'single';
+          selectedBranch = rawBranch;
+        }
+
+        const selectedBranchName = selectedBranch === 'all'
+          ? `Semua Cabang (${targetIds.length} Outlet)`
+          : (branchNameMap.get(selectedBranch) || selectedBranch);
 
         const placeholders = targetIds.map(() => '?').join(',');
 
@@ -825,6 +859,9 @@ export async function handleGatewayRequest(request, env) {
           code: 200,
           data: {
             scope,
+            selected_branch: selectedBranch,
+            selected_branch_name: selectedBranchName,
+            available_branches: allowedTenants,
             branch_count: targetIds.length,
             branch_breakdown: branchBreakdown,
             period: { start_date: startDate, end_date: endDate, prev_start_date: prevStartStr, prev_end_date: prevEndStr },
@@ -1111,6 +1148,27 @@ export async function handleGatewayRequest(request, env) {
           .run();
 
         return jsonRes({ ok: true, code: 200, data: { deleted: true } }, 200, env);
+      }
+
+      // --- ATUR TAMPILAN FITUR PROMO DI HALAMAN KASIR (OWNER) ---
+      if (method === 'PATCH' && path === '/api/settings/promo-visibility') {
+        const denied = requireOwner();
+        if (denied) return denied;
+
+        const showFlag = (
+          payload.show_promo_on_pos === false ||
+          payload.show_promo_on_pos === 0 ||
+          String(payload.show_promo_on_pos).toLowerCase() === 'false' ||
+          String(payload.show_promo_on_pos) === '0'
+        ) ? 0 : 1;
+
+        await env.DB.prepare(
+          `INSERT INTO settings (tenant_id, shop_name, shop_address, shop_wa, receipt_footer, show_promo_on_pos)
+           VALUES (?, ?, '', '', '', ?)
+           ON CONFLICT(tenant_id) DO UPDATE SET show_promo_on_pos = excluded.show_promo_on_pos`
+        ).bind(tenantId, tenantId, showFlag).run();
+
+        return jsonRes({ ok: true, code: 200, data: { show_promo_on_pos: Boolean(showFlag) } }, 200, env);
       }
 
       // --- SALIN LAYANAN & PROMO KE CABANG LAIN (OWNER) ---
