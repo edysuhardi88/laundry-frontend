@@ -242,7 +242,7 @@ export async function handleGatewayRequest(request, env) {
     }
 
     try {
-      // 1. Muat Semua Daftar Outlet & Pengguna Aplikasi
+      // 1. Muat Semua Daftar Outlet, Pengguna & Grup Cabang
       if (method === 'GET' && path === '/api/super/overview') {
         const [tenantRes, userRes, groupRes] = await env.DB.batch([
           env.DB.prepare(
@@ -282,7 +282,8 @@ export async function handleGatewayRequest(request, env) {
         const users = (userRes.results || []).map((u) => ({ ...u, is_active: Boolean(u.is_active) }));
         const groups = groupRes.results || [];
         return jsonRes({ ok: true, code: 200, data: { tenants, users, groups } }, 200, env);
-        
+      }
+
       // 2. Daftarkan Outlet Baru + Akun Owner + Layanan Awal
       if (method === 'POST' && path === '/api/super/tenants') {
         let payload;
@@ -335,14 +336,21 @@ export async function handleGatewayRequest(request, env) {
             .bind(`SRV-${nowId}-3`, newTenantId, 'Cuci Express Kilat', 'Express', 'kg', 12000, 6)
         );
         await env.DB.batch(createBatch);
-        
+
         return jsonRes({ ok: true, code: 201, data: { tenant_id: newTenantId, expired_at: expiredDate } }, 201, env);
       }
 
-      // 3. Perbarui Status / Masa Berlaku / Nama Outlet
+      // 3. Perbarui Status / Masa Berlaku / Nama / Grup Outlet
       if (method === 'PATCH' && path === '/api/super/tenants') {
         let payload;
         try { payload = await request.json(); } catch { return jsonRes({ ok: false, error: 'Body JSON tidak valid.' }, 400, env); }
+
+        const targetTenant = String(payload.tenant_id || '').trim().toLowerCase();
+        const status = payload.status === 'suspended' ? 'suspended' : 'active';
+        const expiredAt = String(payload.expired_at || '').trim();
+        const shopName = String(payload.shop_name || '').trim();
+
+        if (!targetTenant) return jsonRes({ ok: false, error: 'Kode outlet wajib diisi.' }, 400, env);
 
         const hasGroupUpdate = payload.group_id !== undefined;
         const groupId = String(payload.group_id || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
@@ -360,6 +368,12 @@ export async function handleGatewayRequest(request, env) {
         } else {
           await env.DB.prepare('UPDATE tenants SET status = ?, expired_at = ? WHERE tenant_id = ?')
             .bind(status, expiredAt || null, targetTenant)
+            .run();
+        }
+
+        if (shopName) {
+          await env.DB.prepare('UPDATE settings SET shop_name = ? WHERE tenant_id = ?')
+            .bind(shopName, targetTenant)
             .run();
         }
 
