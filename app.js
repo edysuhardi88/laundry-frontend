@@ -1561,8 +1561,11 @@ function laundryApp() {
       const isAll = rd.scope === 'all' || rd.selected_branch === 'all';
       const branchLabel = rd.selected_branch_name || this.settings.shop_name || this.tenantId;
       const shopName = isAll
-        ? `${(this.settings.shop_name || 'LAUNDRYPOS').toUpperCase()} — KONSOLIDASI ${rd.branch_count} CABANG` : String(branchLabel).toUpperCase(); const shopAddr = this.settings.shop_address \vert{}\vert{} 'Alamat Outlet Belum Diatur'; const shopWa = this.settings.shop_wa ? `WhatsApp: ${this.settings.shop_wa}` : '';
-      const periodText = `${this.reportFilter.start_date} s/d${this.reportFilter.end_date}`;
+        ? `${(this.settings.shop_name || 'LAUNDRYPOS').toUpperCase()} — KONSOLIDASI ${rd.branch_count} CABANG`
+        : String(branchLabel).toUpperCase();
+      const shopAddr = this.settings.shop_address || 'Alamat Outlet Belum Diatur';
+      const shopWa = this.settings.shop_wa ? `WhatsApp: ${this.settings.shop_wa}` : '';
+      const periodText = `${this.reportFilter.start_date} s/d ${this.reportFilter.end_date}`;
 
       // 1. KOP SURAT A4
       doc.setFillColor(91, 33, 182);
