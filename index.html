@@ -903,32 +903,7 @@
               <div class="bg-white p-4 lg:p-5 rounded-2xl shadow-sm border border-slate-200/80 space-y-3.5">
                 <h2 class="text-sm font-bold text-slate-800">3. Promo, Pembayaran & Lokasi Rak</h2>
 
-                <!-- Pemilih Promo Diskon (dapat ditampilkan / disembunyikan) -->
-                <div x-show="isPromoFeatureEnabled" class="bg-[#F8FAFC] border border-slate-200/90 p-3 rounded-xl space-y-2">
-                  <div class="flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-1.5 min-w-0">
-                      <label class="text-[11px] font-bold text-slate-700">Kode / Pilihan Promo</label>
-                      <span class="text-[10px] text-slate-400 shrink-0" x-text="activePromos.length + ' aktif'"></span>
-                    </div>
-                    <button type="button" @click="togglePosPromoPanel()"
-                            class="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-white border border-slate-200 hover:border-[#6D28D9] text-[#5B21B6] shrink-0 transition"
-                            x-text="showPosPromo ? 'Sembunyikan' : 'Tampilkan'"></button>
-                  </div>
-
-                  <!-- Ringkasan singkat saat panel disembunyikan namun promo sudah terpasang -->
-                  <div x-show="!showPosPromo && pos.applied_promo"
-                       class="flex items-center justify-between gap-2 bg-[#EDE9FE] border border-[#C4B5FD] px-2.5 py-1.5 rounded-xl">
-                    <p class="text-[11px] font-bold text-[#5B21B6] truncate">
-                      🏷️ <span x-text="pos.applied_promo?.code"></span>
-                      <span x-show="posDiscountAmount > 0" class="text-[#0D9488]" x-text="`(-Rp ${formatNum(posDiscountAmount)})`"></span>
-                    </p>
-                    <button type="button" @click="removeAppliedPromo()"
-                            class="text-[10px] font-bold text-rose-600 bg-white px-2 py-0.5 rounded border border-rose-200 shrink-0">
-                      Lepas
-                    </button>
-                  </div>
-
-                  <!-- Pemilih Promo Diskon (dikontrol dari Kelola Outlet → Promo) -->
+                <!-- Pemilih Promo Diskon (dikontrol dari Kelola Outlet → Promo) -->
                 <div x-show="isPromoFeatureEnabled" class="bg-[#F8FAFC] border border-slate-200/90 p-3 rounded-xl space-y-2">
                   <div class="flex items-center justify-between gap-2">
                     <label class="text-[11px] font-bold text-slate-700">Kode / Pilihan Promo</label>
@@ -978,7 +953,7 @@
                     <p x-show="posPromoWarning" class="text-[11px] font-semibold text-amber-700 px-1" x-text="posPromoWarning"></p>
                   </div>
                 </div>
-
+                
                 <!-- Diskon Manual (Rp atau %) & Nomor Rak -->
                 <div class="grid grid-cols-2 gap-2.5">
                   <div class="min-w-0">
