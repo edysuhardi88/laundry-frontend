@@ -7,6 +7,132 @@
   <title>LaundryPOS - Manajemen Laundry</title>
   <link rel="manifest" href="./manifest.json" />
   <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    (function () {
+      const DEVICE_KEY = 'laundrypos_device_id';
+      const QUEUE_KEY = 'laundrypos_err_queue';
+      const MAX_QUEUE = 10;
+      const DEDUPE_MS = 60000;
+      const seen = {};
+      let sentTimestamps = [];
+      const ctx = { tenantId: 'unknown', swVersion: 'unknown' };
+  
+      function getDeviceId() {
+        try {
+          let id = localStorage.getItem(DEVICE_KEY);
+          if (!id) {
+            id = 'dev-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+            localStorage.setItem(DEVICE_KEY, id);
+          }
+          return id;
+        } catch {
+          return 'dev-temp';
+        }
+      }
+  
+      function readQueue() {
+        try {
+          const raw = JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]');
+          return Array.isArray(raw) ? raw : [];
+        } catch {
+          return [];
+        }
+      }
+  
+      function writeQueue(list) {
+        try {
+          localStorage.setItem(QUEUE_KEY, JSON.stringify(list.slice(-MAX_QUEUE)));
+        } catch {}
+      }
+  
+      function sendOne(entry) {
+        return fetch('/api/telemetry/errors', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(entry),
+          keepalive: true
+        }).catch(function () { return null; });
+      }
+  
+      function flush() {
+        if (!navigator.onLine) return;
+        const queue = readQueue();
+        if (!queue.length) return;
+        writeQueue([]);
+        queue.slice(0, 5).forEach(function (entry) {
+          sendOne(entry);
+        });
+      }
+  
+      function report(source, message, stack) {
+        const msg = String(message || '').trim().slice(0, 500);
+        if (!msg) return;
+  
+        const key = source + '|' + msg;
+        const now = Date.now();
+        if (seen[key] && now - seen[key] < DEDUPE_MS) return;
+        seen[key] = now;
+  
+        sentTimestamps = sentTimestamps.filter(function (t) { return now - t < DEDUPE_MS; });
+        if (sentTimestamps.length >= 5) return;
+        sentTimestamps.push(now);
+  
+        const entry = {
+          tenant_id: ctx.tenantId || 'unknown',
+          device_id: getDeviceId(),
+          source: source || 'window.error',
+          message: msg,
+          stack: String(stack || '').slice(0, 1000),
+          url_path: (location.pathname + location.hash).slice(0, 160),
+          sw_version: ctx.swVersion || 'unknown'
+        };
+  
+        if (!navigator.onLine) {
+          const queue = readQueue();
+          queue.push(entry);
+          writeQueue(queue);
+          return;
+        }
+  
+        sendOne(entry).then(function (res) {
+          if (!res || res.status >= 500) {
+            const queue = readQueue();
+            queue.push(entry);
+            writeQueue(queue);
+          }
+        });
+      }
+  
+      window.addEventListener('error', function (event) {
+        if (event.message) {
+          const loc = event.filename ? event.filename + ':' + (event.lineno || 0) : '';
+          const stack = (event.error && event.error.stack) || loc;
+          report('window.error', event.message, stack);
+        } else if (event.target && event.target.tagName === 'SCRIPT') {
+          report('window.error', 'Gagal memuat skrip: ' + (event.target.src || 'inline'), '');
+        }
+      }, true);
+  
+      window.addEventListener('unhandledrejection', function (event) {
+        const reason = event.reason;
+        const msg = reason && reason.message ? reason.message : String(reason || 'Unhandled rejection');
+        const stack = reason && reason.stack ? reason.stack : '';
+        report('unhandledrejection', msg, stack);
+      });
+  
+      window.addEventListener('online', flush);
+  
+      window.__laundryMonitor = {
+        getDeviceId: getDeviceId,
+        setContext: function (next) {
+          if (next && next.tenantId) ctx.tenantId = String(next.tenantId);
+          if (next && next.swVersion) ctx.swVersion = String(next.swVersion);
+        },
+        report: report,
+        flush: flush
+      };
+    })();
+  </script>
   <script src="./app.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
