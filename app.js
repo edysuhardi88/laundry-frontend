@@ -15,6 +15,10 @@ function laundryApp() {
     outboxQueue: [],
     lastSyncedAt: '',
 
+    swVersion: 'unknown',
+    lastSyncAt: '',
+    _heartbeatTimer: null,
+
     // Navigasi & UI State
     view: 'login', // login | pos | orders | expenses | report | admin | track
     loading: false,
@@ -470,14 +474,89 @@ function laundryApp() {
           this.saveLocalCache();
           this.notify(`${syncedCount} data offline berhasil disinkronkan ke server!`);
           await this.bootstrapData(true);
+          this.lastSyncAt = new Date().toISOString();
+          this.sendHeartbeat();
         }
+          
       } catch (err) {
         if (!this.isNetworkFailure(err)) {
           this.notify(`Sinkronisasi tertunda: ${err.message}`, 'error');
         }
+        if (navigator.onLine) {
+          window.__laundryMonitor?.report('api_sync', err?.message || 'Gagal sinkronisasi outbox', err?.stack || '');
+        }
       } finally {
         this.isSyncing = false;
       }
+    },
+
+    async detectSwVersion() {
+      try {
+        const controller = navigator.serviceWorker && navigator.serviceWorker.controller;
+        if (controller) {
+          const reply = await new Promise((resolve) => {
+            const channel = new MessageChannel();
+            const timer = setTimeout(() => resolve(''), 1000);
+            channel.port1.onmessage = (event) => {
+              clearTimeout(timer);
+              resolve(event.data?.version || '');
+            };
+            controller.postMessage({ type: 'GET_SW_VERSION' }, [channel.port2]);
+          });
+          if (reply) {
+            this.swVersion = reply;
+            return reply;
+          }
+        }
+        if (window.caches) {
+          const keys = await caches.keys();
+          const swKeys = keys.filter((k) => k.startsWith('laundrypos-offline-')).sort();
+          if (swKeys.length) {
+            this.swVersion = swKeys[swKeys.length - 1];
+            return this.swVersion;
+          }
+        }
+      } catch {}
+      this.swVersion = 'unregistered';
+      return this.swVersion;
+    },
+
+    async sendHeartbeat() {
+      if (!navigator.onLine || !this.tenantId) return;
+      try {
+        await this.detectSwVersion();
+        const deviceId = window.__laundryMonitor?.getDeviceId?.() || 'dev-unknown';
+        window.__laundryMonitor?.setContext({
+          tenantId: String(this.tenantId).toLowerCase(),
+          swVersion: this.swVersion
+        });
+        window.__laundryMonitor?.flush?.();
+
+        const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
+        await this.apiFetch('/api/telemetry/heartbeat', {
+          method: 'POST',
+          body: JSON.stringify({
+            device_id: deviceId,
+            device_label: isMobile ? 'Perangkat Mobile' : 'Komputer Kasir',
+            user_name: this.user?.full_name || this.user?.name || this.user?.username || '',
+            sw_version: this.swVersion,
+            outbox_count: Array.isArray(this.outboxQueue) ? this.outboxQueue.length : 0,
+            last_sync_at: this.lastSyncAt || ''
+          })
+        });
+      } catch {
+        // Sengaja diabaikan agar monitoring tidak pernah menghambat transaksi kasir
+      }
+    },
+
+    startHeartbeatLoop() {
+      this.sendHeartbeat();
+      if (this._heartbeatTimer) clearInterval(this._heartbeatTimer);
+      this._heartbeatTimer = setInterval(() => {
+        if (document.visibilityState === 'visible' && navigator.onLine) {
+          this.sendHeartbeat();
+        }
+      }, 15 * 60 * 1000);
     },
 
     // --- MUAT DATA AWAL (CACHE-FIRST + BACKGROUND SYNC) ---
@@ -519,6 +598,7 @@ function laundryApp() {
         const firstActive = this.services.find((s) => s.is_active === true || String(s.is_active).toUpperCase() === 'TRUE');
         if (firstActive && !this.pos.selectedServiceId) {
           this.pos.selectedServiceId = firstActive.service_id;
+          this.startHeartbeatLoop();
         }
       } catch (err) {
         if (!this.isNetworkFailure(err)) {
