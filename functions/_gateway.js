@@ -68,45 +68,6 @@ function jsonRes(data, status, env) {
   });
 }
 
-// --- HEALTH CHECK API & DATABASE D1 (PUBLIK, TANPA LOGIN) ---
-      if ((method === 'GET' || method === 'HEAD') && path === '/api/health') {
-        const startedAt = Date.now();
-        let res;
-
-        try {
-          if (!env.DB) {
-            throw new Error('Binding D1 (env.DB) tidak ditemukan');
-          }
-          await env.DB.prepare('SELECT 1 AS alive').first();
-          const latencyMs = Date.now() - startedAt;
-
-          res = jsonRes({
-            ok: true,
-            status: 'ok',
-            service: 'laundrypos-api',
-            database: 'connected',
-            latency_ms: latencyMs,
-            timestamp: new Date().toISOString()
-          }, 200, env);
-        } catch (err) {
-          console.error('[HEALTH_CHECK_ERROR]', err);
-          res = jsonRes({
-            ok: false,
-            status: 'error',
-            service: 'laundrypos-api',
-            database: 'disconnected',
-            error: 'Koneksi database bermasalah',
-            timestamp: new Date().toISOString()
-          }, 503, env);
-        }
-
-        res.headers.set('Cache-Control', 'no-store');
-        if (method === 'HEAD') {
-          return new Response(null, { status: res.status, headers: res.headers });
-        }
-        return res;
-      }
-
 async function resolveTenant(tenantId, env) {
   const cleanId = String(tenantId || '').trim().toLowerCase();
   if (!cleanId) return { error: 'Header X-Tenant-ID wajib diisi.', status: 400 };
@@ -250,6 +211,45 @@ export async function handleGatewayRequest(request, env) {
   }
 
   if (!path.startsWith('/api/')) return jsonRes({ ok: false, error: 'Endpoint tidak ditemukan.' }, 404, env);
+
+  // --- HEALTH CHECK API & DATABASE D1 (PUBLIK, TANPA LOGIN & TANPA X-TENANT-ID) ---
+  if ((method === 'GET' || method === 'HEAD') && path === '/api/health') {
+    const startedAt = Date.now();
+    let res;
+
+    try {
+      if (!env.DB) {
+        throw new Error('Binding D1 (env.DB) tidak ditemukan');
+      }
+      await env.DB.prepare('SELECT 1 AS alive').first();
+      const latencyMs = Date.now() - startedAt;
+
+      res = jsonRes({
+        ok: true,
+        status: 'ok',
+        service: 'laundrypos-api',
+        database: 'connected',
+        latency_ms: latencyMs,
+        timestamp: new Date().toISOString()
+      }, 200, env);
+    } catch (err) {
+      console.error('[HEALTH_CHECK_ERROR]', err);
+      res = jsonRes({
+        ok: false,
+        status: 'error',
+        service: 'laundrypos-api',
+        database: 'disconnected',
+        error: 'Koneksi database bermasalah',
+        timestamp: new Date().toISOString()
+      }, 503, env);
+    }
+
+    res.headers.set('Cache-Control', 'no-store');
+    if (method === 'HEAD') {
+      return new Response(null, { status: res.status, headers: res.headers });
+    }
+    return res;
+  }
 
   // =========================================================
   // PORTAL RAHASIA SUPER ADMIN (LINTAS OUTLET)
