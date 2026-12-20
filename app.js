@@ -15,6 +15,10 @@ function laundryApp() {
     outboxQueue: [],
     lastSyncedAt: '',
 
+    swVersion: 'unknown',
+    lastSyncAt: '',
+    _heartbeatTimer: null,
+
     // Navigasi & UI State
     view: 'login', // login | pos | orders | expenses | report | admin | track
     loading: false,
@@ -144,6 +148,15 @@ function laundryApp() {
     superSecretInput: '',
     showSuperKey: false,
     superTab: 'tenants', // tenants | users
+    expectedSwVersion: 'laundrypos-offline-v9',
+    monitorFilterTenant: '',
+    monitorData: {
+      heartbeats: [],
+      errors: [],
+      error_counts_24h: [],
+      server_time: ''
+    },
+    monitorLoading: false,
     superSearch: '',
     superTenantFilter: 'ALL',
     superTenants: [],
@@ -410,6 +423,7 @@ function laundryApp() {
         ...action
       });
       this.saveOutboxToStorage();
+      if (navigator.onLine) this.sendHeartbeat();
     },
 
     async syncOutbox() {
@@ -470,14 +484,91 @@ function laundryApp() {
           this.saveLocalCache();
           this.notify(`${syncedCount} data offline berhasil disinkronkan ke server!`);
           await this.bootstrapData(true);
+          this.lastSyncAt = new Date().toISOString();
+          this.sendHeartbeat();
         }
+          
       } catch (err) {
         if (!this.isNetworkFailure(err)) {
           this.notify(`Sinkronisasi tertunda: ${err.message}`, 'error');
         }
+        // Di dalam catch (err) milik syncOutbox(), saat koneksi online tetapi sinkronisasi gagal:
+        if (navigator.onLine) {
+          window.__laundryMonitor?.report('api_sync', err?.message || 'Gagal sinkronisasi outbox', err?.stack || '');
+          this.sendHeartbeat();
+        }
       } finally {
         this.isSyncing = false;
       }
+    },
+
+    async detectSwVersion() {
+      try {
+        const controller = navigator.serviceWorker && navigator.serviceWorker.controller;
+        if (controller) {
+          const reply = await new Promise((resolve) => {
+            const channel = new MessageChannel();
+            const timer = setTimeout(() => resolve(''), 1000);
+            channel.port1.onmessage = (event) => {
+              clearTimeout(timer);
+              resolve(event.data?.version || '');
+            };
+            controller.postMessage({ type: 'GET_SW_VERSION' }, [channel.port2]);
+          });
+          if (reply) {
+            this.swVersion = reply;
+            return reply;
+          }
+        }
+        if (window.caches) {
+          const keys = await caches.keys();
+          const swKeys = keys.filter((k) => k.startsWith('laundrypos-offline-')).sort();
+          if (swKeys.length) {
+            this.swVersion = swKeys[swKeys.length - 1];
+            return this.swVersion;
+          }
+        }
+      } catch {}
+      this.swVersion = 'unregistered';
+      return this.swVersion;
+    },
+
+    async sendHeartbeat() {
+      if (!navigator.onLine || !this.tenantId) return;
+      try {
+        await this.detectSwVersion();
+        const deviceId = window.__laundryMonitor?.getDeviceId?.() || 'dev-unknown';
+        window.__laundryMonitor?.setContext({
+          tenantId: String(this.tenantId).toLowerCase(),
+          swVersion: this.swVersion
+        });
+        window.__laundryMonitor?.flush?.();
+
+        const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
+        await this.apiFetch('/api/telemetry/heartbeat', {
+          method: 'POST',
+          body: JSON.stringify({
+            device_id: deviceId,
+            device_label: isMobile ? 'Perangkat Mobile' : 'Komputer Kasir',
+            user_name: this.user?.full_name || this.user?.name || this.user?.username || '',
+            sw_version: this.swVersion,
+            outbox_count: Array.isArray(this.outboxQueue) ? this.outboxQueue.length : 0,
+            last_sync_at: this.lastSyncAt || ''
+          })
+        });
+      } catch {
+        // Sengaja diabaikan agar monitoring tidak pernah menghambat transaksi kasir
+      }
+    },
+
+    startHeartbeatLoop() {
+      this.sendHeartbeat();
+      if (this._heartbeatTimer) clearInterval(this._heartbeatTimer);
+      this._heartbeatTimer = setInterval(() => {
+        if (document.visibilityState === 'visible' && navigator.onLine) {
+          this.sendHeartbeat();
+        }
+      }, 15 * 60 * 1000);
     },
 
     // --- MUAT DATA AWAL (CACHE-FIRST + BACKGROUND SYNC) ---
@@ -519,6 +610,7 @@ function laundryApp() {
         const firstActive = this.services.find((s) => s.is_active === true || String(s.is_active).toUpperCase() === 'TRUE');
         if (firstActive && !this.pos.selectedServiceId) {
           this.pos.selectedServiceId = firstActive.service_id;
+          this.startHeartbeatLoop();
         }
       } catch (err) {
         if (!this.isNetworkFailure(err)) {
@@ -2257,6 +2349,72 @@ function laundryApp() {
       } finally {
         this.loading = false;
       }
+    },
+
+    async loadMonitoring() {
+      if (!this.superToken) return;
+      this.monitorLoading = true;
+      try {
+        const tenantQuery = String(this.monitorFilterTenant || '').trim().toLowerCase();
+        const qs = tenantQuery ? '?tenant_id=' + encodeURIComponent(tenantQuery) : '';
+        const res = await fetch('/api/super/monitoring' + qs, {
+          headers: { Authorization: 'Bearer ' + this.superToken }
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json.ok) {
+          throw new Error(json.error || 'Gagal memuat data monitoring.');
+        }
+
+        const payload = json.data || {};
+        this.monitorData = {
+          heartbeats: Array.isArray(payload.heartbeats) ? payload.heartbeats : [],
+          errors: Array.isArray(payload.errors) ? payload.errors : [],
+          error_counts_24h: Array.isArray(payload.error_counts_24h) ? payload.error_counts_24h : [],
+          server_time: payload.server_time || ''
+        };
+      } catch (err) {
+        // Samakan pemanggilan pesan error dengan yang dipakai loadSuperOverview()
+        alert(err?.message || 'Gagal memuat data monitoring.');
+      } finally {
+        this.monitorLoading = false;
+      }
+    },
+
+    async cleanOldErrorLogs() {
+      if (!this.superToken) return;
+      if (!confirm('Hapus seluruh log error yang berusia lebih dari 14 hari?')) return;
+      try {
+        const res = await fetch('/api/super/monitoring/errors?days=14', {
+          method: 'DELETE',
+          headers: { Authorization: 'Bearer ' + this.superToken }
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json.ok) {
+          throw new Error(json.error || 'Gagal membersihkan log lama.');
+        }
+        const deleted = json.data?.deleted || 0;
+        alert('Berhasil menghapus ' + deleted + ' log lama.');
+        await this.loadMonitoring();
+      } catch (err) {
+        alert(err?.message || 'Gagal membersihkan log lama.');
+      }
+    },
+
+    getErrorCount24h(tenantId) {
+      const found = (this.monitorData.error_counts_24h || []).find((r) => r.tenant_id === tenantId);
+      return found ? Number(found.error_24h) : 0;
+    },
+
+    formatMonitorTime(iso) {
+      if (!iso) return '-';
+      const dt = new Date(iso);
+      if (Number.isNaN(dt.getTime())) return String(iso);
+      return dt.toLocaleString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
     },
 
     isTenantExpired(expiredAt) {

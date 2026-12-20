@@ -1,4 +1,4 @@
-const CACHE_NAME = 'laundrypos-offline-v8';
+const CACHE_NAME = 'laundrypos-offline-v10';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -83,4 +83,13 @@ self.addEventListener('fetch', (event) => {
       return cachedRes || fetchPromise;
     })
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'GET_SW_VERSION') {
+    const port = event.ports && event.ports[0];
+    if (port) {
+      port.postMessage({ version: CACHE_NAME });
+    }
+  }
 });

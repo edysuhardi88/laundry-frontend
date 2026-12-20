@@ -251,6 +251,57 @@ export async function handleGatewayRequest(request, env) {
     return res;
   }
 
+  // --- PENCATATAN ERROR FRONTEND (TANPA LOGIN AGAR ERROR AWAL TETAP TERCATAT) ---
+  if (method === 'POST' && path === '/api/telemetry/errors') {
+    try {
+      const rawBody = await request.text();
+      if (rawBody.length > 4096) {
+        return jsonRes({ ok: false, error: 'Payload terlalu besar.' }, 413, env);
+      }
+      const body = JSON.parse(rawBody || '{}');
+      const rawTenant = String(body.tenant_id || 'unknown').trim();
+      const tenantSafe = /^[a-zA-Z0-9_-]{1,50}$/.test(rawTenant) ? rawTenant : 'unknown';
+      const deviceSafe = String(body.device_id || 'unknown').trim().slice(0, 64);
+      const allowedSources = ['window.error', 'unhandledrejection', 'api_sync', 'manual'];
+      const sourceSafe = allowedSources.includes(body.source) ? body.source : 'window.error';
+      const messageSafe = String(body.message || '').trim().slice(0, 500);
+      if (!messageSafe) {
+        return jsonRes({ ok: false, error: 'Pesan error kosong.' }, 400, env);
+      }
+      const stackSafe = String(body.stack || '').trim().slice(0, 1000);
+      const urlPathSafe = String(body.url_path || '').trim().slice(0, 160);
+      const swVersionSafe = String(body.sw_version || 'unknown').trim().slice(0, 60);
+      const nowIso = new Date().toISOString();
+
+      await env.DB.prepare(
+        `INSERT INTO client_error_logs
+         (tenant_id, device_id, source, message, stack, url_path, sw_version, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        tenantSafe,
+        deviceSafe,
+        sourceSafe,
+        messageSafe,
+        stackSafe,
+        urlPathSafe,
+        swVersionSafe,
+        nowIso
+      ).run();
+
+      if (Math.random() < 0.05) {
+        const cutoffIso = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+        await env.DB.prepare('DELETE FROM client_error_logs WHERE created_at < ?')
+          .bind(cutoffIso)
+          .run();
+      }
+
+      return jsonRes({ ok: true }, 201, env);
+    } catch (err) {
+      console.error('[TELEMETRY_ERROR_WRITE_FAILED]', err);
+      return jsonRes({ ok: false, error: 'Gagal menyimpan log error.' }, 500, env);
+    }
+  }
+
   // =========================================================
   // PORTAL RAHASIA SUPER ADMIN (LINTAS OUTLET)
   // =========================================================
@@ -429,6 +480,8 @@ export async function handleGatewayRequest(request, env) {
 
         try {
           await env.DB.prepare('DELETE FROM promos WHERE tenant_id = ?').bind(targetTenant).run();
+          await env.DB.prepare('DELETE FROM client_heartbeats WHERE tenant_id = ?').bind(targetTenant).run();
+          await env.DB.prepare('DELETE FROM client_error_logs WHERE tenant_id = ?').bind(targetTenant).run();
         } catch {}
 
         await env.DB.batch([
@@ -495,6 +548,63 @@ export async function handleGatewayRequest(request, env) {
         }
 
         return jsonRes({ ok: true, code: 200, data: { updated: true } }, 200, env);
+      }
+
+      // 7. Data Monitoring Perangkat, Versi sw.js, Outbox & Log Error Cabang
+      if (method === 'GET' && path === '/api/super/monitoring') {
+        const filterTenant = String(url.searchParams.get('tenant_id') || '').trim().toLowerCase();
+        const parsedLimit = Number.parseInt(url.searchParams.get('limit'), 10);
+        const safeLimit = Math.min(200, Math.max(10, Number.isNaN(parsedLimit) ? 50 : parsedLimit));
+        const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+        const hbStmt = filterTenant
+          ? env.DB.prepare('SELECT * FROM client_heartbeats WHERE tenant_id = ? ORDER BY last_seen_at DESC LIMIT 200').bind(filterTenant)
+          : env.DB.prepare('SELECT * FROM client_heartbeats ORDER BY last_seen_at DESC LIMIT 200');
+
+        const errStmt = filterTenant
+          ? env.DB.prepare('SELECT * FROM client_error_logs WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ?').bind(filterTenant, safeLimit)
+          : env.DB.prepare('SELECT * FROM client_error_logs ORDER BY created_at DESC LIMIT ?').bind(safeLimit);
+
+        const countStmt = filterTenant
+          ? env.DB.prepare(
+              'SELECT tenant_id, COUNT(*) AS error_24h FROM client_error_logs WHERE tenant_id = ? AND created_at >= ? GROUP BY tenant_id'
+            ).bind(filterTenant, since24h)
+          : env.DB.prepare(
+              'SELECT tenant_id, COUNT(*) AS error_24h FROM client_error_logs WHERE created_at >= ? GROUP BY tenant_id'
+            ).bind(since24h);
+
+        const [hbRes, errRes, countRes] = await env.DB.batch([hbStmt, errStmt, countStmt]);
+
+        return jsonRes({
+          ok: true,
+          code: 200,
+          data: {
+            heartbeats: hbRes.results || [],
+            errors: errRes.results || [],
+            error_counts_24h: countRes.results || [],
+            server_time: new Date().toISOString()
+          }
+        }, 200, env);
+      }
+
+      // 8. Bersihkan Log Error Lama
+      if (method === 'DELETE' && path === '/api/super/monitoring/errors') {
+        const parsedDays = Number.parseInt(url.searchParams.get('days'), 10);
+        const days = Math.min(365, Math.max(1, Number.isNaN(parsedDays) ? 14 : parsedDays));
+        const cutoffIso = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+
+        const result = await env.DB.prepare('DELETE FROM client_error_logs WHERE created_at < ?')
+          .bind(cutoffIso)
+          .run();
+
+        return jsonRes({
+          ok: true,
+          code: 200,
+          data: {
+            deleted: result?.meta?.changes || 0,
+            older_than_days: days
+          }
+        }, 200, env);
       }
 
       return jsonRes({ ok: false, error: 'Endpoint Super Admin tidak ditemukan.' }, 404, env);
@@ -1070,6 +1180,43 @@ export async function handleGatewayRequest(request, env) {
           .first();
 
         return jsonRes({ ok: true, code: 201, data: formatOrderRow(createdRow) }, 201, env);
+      }
+
+      // --- 2C: LAPORAN STATUS PERANGKAT KASIR (BUTUH X-TENANT-ID & LOGIN CABANG) ---
+      if (method === 'POST' && path === '/api/telemetry/heartbeat') {
+        try {
+          const data = payload && typeof payload === 'object' ? payload : {};
+          const deviceId = String(data.device_id || '').trim().slice(0, 64);
+          if (!deviceId) {
+            return jsonRes({ ok: false, error: 'device_id wajib diisi.' }, 400, env);
+          }
+
+          const deviceLabel = String(data.device_label || '').trim().slice(0, 80);
+          const userName = String(data.user_name || user?.username || '').trim().slice(0, 80);
+          const swVersion = String(data.sw_version || 'unknown').trim().slice(0, 60);
+          const parsedOutbox = Number.parseInt(data.outbox_count, 10);
+          const outboxCount = Math.max(0, Math.min(9999, Number.isNaN(parsedOutbox) ? 0 : parsedOutbox));
+          const lastSyncAt = String(data.last_sync_at || '').trim().slice(0, 40);
+          const nowIso = new Date().toISOString();
+
+          await env.DB.prepare(
+            `INSERT INTO client_heartbeats
+             (tenant_id, device_id, device_label, user_name, sw_version, outbox_count, last_sync_at, last_seen_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(tenant_id, device_id) DO UPDATE SET
+               device_label = excluded.device_label,
+               user_name = excluded.user_name,
+               sw_version = excluded.sw_version,
+               outbox_count = excluded.outbox_count,
+               last_sync_at = CASE WHEN excluded.last_sync_at <> '' THEN excluded.last_sync_at ELSE client_heartbeats.last_sync_at END,
+               last_seen_at = excluded.last_seen_at`
+          ).bind(tenantId, deviceId, deviceLabel, userName, swVersion, outboxCount, lastSyncAt, nowIso).run();
+
+          return jsonRes({ ok: true, code: 200, data: { last_seen_at: nowIso } }, 200, env);
+        } catch (err) {
+          console.error('[TELEMETRY_HEARTBEAT_ERROR]', err);
+          return jsonRes({ ok: false, error: 'Gagal menyimpan status perangkat.' }, 500, env);
+        }
       }
 
       // --- UPDATE STATUS / PELUNASAN ORDER ---
