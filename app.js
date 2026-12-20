@@ -423,6 +423,7 @@ function laundryApp() {
         ...action
       });
       this.saveOutboxToStorage();
+      if (navigator.onLine) this.sendHeartbeat();
     },
 
     async syncOutbox() {
