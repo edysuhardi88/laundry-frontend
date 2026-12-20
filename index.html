@@ -164,7 +164,7 @@
           </div>
 
           <div class="flex items-center gap-2">
-            <button @click="superTab === 'monitoring' ? loadMonitoring() : loadSuperOverview()"
+            <button @click="loadSuperOverview()"
                     class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition">
               ↻ Muat Ulang
             </button>
@@ -207,31 +207,26 @@
 
         <!-- Navigasi Tab & Kolom Pencarian -->
         <div class="bg-white p-3.5 lg:p-4 rounded-2xl border border-slate-200/80 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-          <div class="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl w-full md:w-auto md:min-w-[430px]">
+          <div class="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl max-w-md">
             <button @click="superTab = 'tenants'"
                     :class="superTab === 'tenants' ? 'bg-white text-[#5B21B6] font-bold shadow-xs' : 'text-slate-600 font-medium'"
-                    class="py-2 px-2 sm:px-3.5 rounded-lg text-xs transition whitespace-nowrap">
-              🏪 Outlet (<span x-text="superTenants.length"></span>)
+                    class="py-2 px-4 rounded-lg text-xs transition">
+              🏪 Daftar Outlet (<span x-text="superTenants.length"></span>)
             </button>
             <button @click="superTab = 'users'"
                     :class="superTab === 'users' ? 'bg-white text-[#5B21B6] font-bold shadow-xs' : 'text-slate-600 font-medium'"
-                    class="py-2 px-2 sm:px-3.5 rounded-lg text-xs transition whitespace-nowrap">
-              👥 Pengguna (<span x-text="superUsers.length"></span>)
-            </button>
-            <button @click="superTab = 'monitoring'; loadMonitoring()"
-                    :class="superTab === 'monitoring' ? 'bg-white text-[#5B21B6] font-bold shadow-xs' : 'text-slate-600 font-medium'"
-                    class="py-2 px-2 sm:px-3.5 rounded-lg text-xs transition whitespace-nowrap">
-              📡 Monitoring
+                    class="py-2 px-4 rounded-lg text-xs transition">
+              👥 Semua Pengguna (<span x-text="superUsers.length"></span>)
             </button>
           </div>
 
-          <div x-show="superTab !== 'monitoring'" class="flex flex-col sm:flex-row gap-2 md:w-96">
+          <div class="flex flex-col sm:flex-row gap-2 md:w-96">
             <input type="search" x-model="superSearch"
                    :placeholder="superTab === 'tenants' ? 'Cari kode outlet, nama usaha, atau WA...' : 'Cari nama, username, atau kode outlet...'"
                    class="flex-1 px-3.5 py-2 border border-slate-300 rounded-xl text-xs focus:outline-none focus:border-[#6D28D9]" />
           </div>
         </div>
-        
+
         <!-- ================================================= -->
         <!-- TAB 1: MANAJEMEN DAFTAR OUTLET & LANGGANAN        -->
         <!-- ================================================= -->
@@ -427,153 +422,6 @@
                 </div>
               </div>
             </template>
-          </div>
-        </div>
-        <!-- ================================================= -->
-        <!-- TAB 3: MONITORING PERANGKAT, SW.JS & LOG ERROR    -->
-        <!-- ================================================= -->
-        <div x-show="superTab === 'monitoring'" class="space-y-5">
-          <!-- Ringkasan Cepat Monitoring -->
-          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <div class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
-              <p class="text-xs text-slate-500 font-medium">Perangkat Terpantau</p>
-              <p class="text-2xl font-extrabold text-slate-900 mt-1" x-text="(monitorData.heartbeats || []).length"></p>
-              <p class="text-[11px] text-slate-400 mt-0.5">Perangkat kasir yang melapor</p>
-            </div>
-            <div class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
-              <p class="text-xs text-slate-500 font-medium">Cache sw.js Tertinggal</p>
-              <p class="text-2xl font-extrabold text-amber-600 mt-1"
-                 x-text="(monitorData.heartbeats || []).filter(d => d.sw_version !== expectedSwVersion).length"></p>
-              <p class="text-[11px] text-slate-400 mt-0.5" x-text="`Target: ${expectedSwVersion}`"></p>
-            </div>
-            <div class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
-              <p class="text-xs text-slate-500 font-medium">Total Antrean Outbox</p>
-              <p class="text-2xl font-extrabold text-rose-600 mt-1"
-                 x-text="(monitorData.heartbeats || []).reduce((s, d) => s + Number(d.outbox_count || 0), 0)"></p>
-              <p class="text-[11px] text-slate-400 mt-0.5">Transaksi belum terkirim</p>
-            </div>
-            <div class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
-              <p class="text-xs text-slate-500 font-medium">Error 24 Jam Terakhir</p>
-              <p class="text-2xl font-extrabold text-rose-600 mt-1"
-                 x-text="(monitorData.error_counts_24h || []).reduce((s, r) => s + Number(r.error_24h || 0), 0)"></p>
-              <p class="text-[11px] text-slate-400 mt-0.5">Dari semua perangkat cabang</p>
-            </div>
-          </div>
-
-          <!-- Filter Cabang & Tombol Aksi -->
-          <div class="bg-white p-3.5 lg:p-4 rounded-2xl border border-slate-200/80 flex flex-wrap items-center justify-between gap-2.5">
-            <div class="flex flex-wrap items-center gap-2">
-              <select x-model="monitorFilterTenant" @change="loadMonitoring()"
-                      class="px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white focus:outline-none focus:border-[#6D28D9]">
-                <option value="">Semua Outlet</option>
-                <template x-for="t in superTenants" :key="t.tenant_id">
-                  <option :value="t.tenant_id" x-text="`${t.shop_name} (${t.tenant_id})`"></option>
-                </template>
-                <option value="unknown">Belum Login (unknown)</option>
-              </select>
-              <button type="button" @click="loadMonitoring()" :disabled="monitorLoading"
-                      class="px-3.5 py-2 bg-[#6D28D9] hover:bg-[#5B21B6] disabled:opacity-60 text-white text-xs font-semibold rounded-xl transition">
-                <span x-text="monitorLoading ? 'Memuat...' : 'Segarkan'"></span>
-              </button>
-            </div>
-
-            <button type="button" @click="cleanOldErrorLogs()"
-                    class="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-semibold rounded-xl transition">
-              Bersihkan Log Lebih dari 14 Hari
-            </button>
-          </div>
-
-          <!-- Tabel Status Perangkat, Versi sw.js & Antrean Outbox -->
-          <div class="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
-            <div class="p-4 lg:px-5 border-b border-slate-100 flex items-center justify-between gap-2">
-              <h2 class="text-sm font-bold text-slate-900">Status Perangkat, Versi sw.js &amp; Antrean Outbox</h2>
-              <span class="text-[11px] text-slate-400 font-mono"
-                    x-text="monitorData.server_time ? `Diperbarui: ${formatMonitorTime(monitorData.server_time)}` : ''"></span>
-            </div>
-            <div class="overflow-x-auto">
-              <table class="w-full text-left text-xs">
-                <thead class="bg-[#F8FAFC] text-slate-500">
-                  <tr>
-                    <th class="px-4 py-2.5">Outlet</th>
-                    <th class="px-4 py-2.5">Perangkat</th>
-                    <th class="px-4 py-2.5">Versi sw.js</th>
-                    <th class="px-4 py-2.5">Outbox</th>
-                    <th class="px-4 py-2.5">Error 24 Jam</th>
-                    <th class="px-4 py-2.5">Sinkron Terakhir</th>
-                    <th class="px-4 py-2.5">Aktif Terakhir</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100">
-                  <template x-for="row in (monitorData.heartbeats || [])" :key="row.tenant_id + ':' + row.device_id">
-                    <tr>
-                      <td class="px-4 py-2.5 font-mono font-bold text-slate-900" x-text="row.tenant_id"></td>
-                      <td class="px-4 py-2.5">
-                        <p class="font-semibold text-slate-800" x-text="row.device_label || '-'"></p>
-                        <p class="text-[10px] text-slate-400 font-mono" x-text="row.user_name || row.device_id"></p>
-                      </td>
-                      <td class="px-4 py-2.5">
-                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold font-mono"
-                              :class="row.sw_version === expectedSwVersion ? 'bg-teal-50 text-[#0D9488]' : 'bg-amber-50 text-amber-700'"
-                              x-text="row.sw_version"></span>
-                      </td>
-                      <td class="px-4 py-2.5">
-                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold"
-                              :class="Number(row.outbox_count) > 0 ? 'bg-rose-50 text-rose-600' : 'bg-slate-100 text-slate-600'"
-                              x-text="row.outbox_count"></span>
-                      </td>
-                      <td class="px-4 py-2.5 font-bold"
-                          :class="getErrorCount24h(row.tenant_id) > 0 ? 'text-rose-600' : 'text-slate-500'"
-                          x-text="getErrorCount24h(row.tenant_id)"></td>
-                      <td class="px-4 py-2.5 text-slate-600 font-mono text-[11px] whitespace-nowrap"
-                          x-text="formatMonitorTime(row.last_sync_at)"></td>
-                      <td class="px-4 py-2.5 text-slate-600 font-mono text-[11px] whitespace-nowrap"
-                          x-text="formatMonitorTime(row.last_seen_at)"></td>
-                    </tr>
-                  </template>
-                  <tr x-show="!monitorLoading && (monitorData.heartbeats || []).length === 0">
-                    <td colspan="7" class="px-4 py-8 text-center text-slate-400">Belum ada data status perangkat.</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <!-- Tabel Log Error Cabang Terbaru -->
-          <div class="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
-            <div class="p-4 lg:px-5 border-b border-slate-100">
-              <h2 class="text-sm font-bold text-slate-900">Log Error Cabang Terbaru</h2>
-            </div>
-            <div class="overflow-x-auto">
-              <table class="w-full text-left text-xs">
-                <thead class="bg-[#F8FAFC] text-slate-500">
-                  <tr>
-                    <th class="px-4 py-2.5">Waktu</th>
-                    <th class="px-4 py-2.5">Outlet</th>
-                    <th class="px-4 py-2.5">Sumber</th>
-                    <th class="px-4 py-2.5">Pesan Error</th>
-                    <th class="px-4 py-2.5">Versi sw.js</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100">
-                  <template x-for="err in (monitorData.errors || [])" :key="err.id">
-                    <tr>
-                      <td class="px-4 py-2.5 font-mono text-[11px] text-slate-600 whitespace-nowrap"
-                          x-text="formatMonitorTime(err.created_at)"></td>
-                      <td class="px-4 py-2.5 font-mono font-bold text-slate-900" x-text="err.tenant_id"></td>
-                      <td class="px-4 py-2.5 font-mono text-[10px] text-[#5B21B6]" x-text="err.source"></td>
-                      <td class="px-4 py-2.5">
-                        <p class="text-slate-800 break-words" x-text="err.message"></p>
-                        <p x-show="err.stack" class="text-[10px] text-slate-400 font-mono truncate max-w-md" x-text="err.stack"></p>
-                      </td>
-                      <td class="px-4 py-2.5 font-mono text-[10px] text-slate-500" x-text="err.sw_version"></td>
-                    </tr>
-                  </template>
-                  <tr x-show="!monitorLoading && (monitorData.errors || []).length === 0">
-                    <td colspan="5" class="px-4 py-8 text-center text-slate-400">Belum ada error yang tercatat.</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
           </div>
         </div>
       </div>
