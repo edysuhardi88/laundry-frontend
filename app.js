@@ -491,8 +491,10 @@ function laundryApp() {
         if (!this.isNetworkFailure(err)) {
           this.notify(`Sinkronisasi tertunda: ${err.message}`, 'error');
         }
+        // Di dalam catch (err) milik syncOutbox(), saat koneksi online tetapi sinkronisasi gagal:
         if (navigator.onLine) {
           window.__laundryMonitor?.report('api_sync', err?.message || 'Gagal sinkronisasi outbox', err?.stack || '');
+          this.sendHeartbeat();
         }
       } finally {
         this.isSyncing = false;
