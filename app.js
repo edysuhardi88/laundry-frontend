@@ -148,6 +148,15 @@ function laundryApp() {
     superSecretInput: '',
     showSuperKey: false,
     superTab: 'tenants', // tenants | users
+    expectedSwVersion: 'laundrypos-offline-v9',
+    monitorFilterTenant: '',
+    monitorData: {
+      heartbeats: [],
+      errors: [],
+      error_counts_24h: [],
+      server_time: ''
+    },
+    monitorLoading: false,
     superSearch: '',
     superTenantFilter: 'ALL',
     superTenants: [],
@@ -2337,6 +2346,72 @@ function laundryApp() {
       } finally {
         this.loading = false;
       }
+    },
+
+    async loadMonitoring() {
+      if (!this.superToken) return;
+      this.monitorLoading = true;
+      try {
+        const tenantQuery = String(this.monitorFilterTenant || '').trim().toLowerCase();
+        const qs = tenantQuery ? '?tenant_id=' + encodeURIComponent(tenantQuery) : '';
+        const res = await fetch('/api/super/monitoring' + qs, {
+          headers: { Authorization: 'Bearer ' + this.superToken }
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json.ok) {
+          throw new Error(json.error || 'Gagal memuat data monitoring.');
+        }
+
+        const payload = json.data || {};
+        this.monitorData = {
+          heartbeats: Array.isArray(payload.heartbeats) ? payload.heartbeats : [],
+          errors: Array.isArray(payload.errors) ? payload.errors : [],
+          error_counts_24h: Array.isArray(payload.error_counts_24h) ? payload.error_counts_24h : [],
+          server_time: payload.server_time || ''
+        };
+      } catch (err) {
+        // Samakan pemanggilan pesan error dengan yang dipakai loadSuperOverview()
+        alert(err?.message || 'Gagal memuat data monitoring.');
+      } finally {
+        this.monitorLoading = false;
+      }
+    },
+
+    async cleanOldErrorLogs() {
+      if (!this.superToken) return;
+      if (!confirm('Hapus seluruh log error yang berusia lebih dari 14 hari?')) return;
+      try {
+        const res = await fetch('/api/super/monitoring/errors?days=14', {
+          method: 'DELETE',
+          headers: { Authorization: 'Bearer ' + this.superToken }
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json.ok) {
+          throw new Error(json.error || 'Gagal membersihkan log lama.');
+        }
+        const deleted = json.data?.deleted || 0;
+        alert('Berhasil menghapus ' + deleted + ' log lama.');
+        await this.loadMonitoring();
+      } catch (err) {
+        alert(err?.message || 'Gagal membersihkan log lama.');
+      }
+    },
+
+    getErrorCount24h(tenantId) {
+      const found = (this.monitorData.error_counts_24h || []).find((r) => r.tenant_id === tenantId);
+      return found ? Number(found.error_24h) : 0;
+    },
+
+    formatMonitorTime(iso) {
+      if (!iso) return '-';
+      const dt = new Date(iso);
+      if (Number.isNaN(dt.getTime())) return String(iso);
+      return dt.toLocaleString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
     },
 
     isTenantExpired(expiredAt) {
