@@ -1691,10 +1691,11 @@ function laundryApp() {
     },
     
     getUnpaidOrdersForReport() {
-      if (Array.isArray(this.reportData?.unpaid_orders)) {
-        return this.reportData.unpaid_orders;
-      }
-      return (this.orders || []).filter((o) => {
+      const source = Array.isArray(this.reportData?.raw_orders)
+        ? this.reportData.raw_orders
+        : (this.orders || []);
+
+      return source.filter((o) => {
         const sisa = (Number(o.grand_total) || 0) - (Number(o.paid_amount) || 0);
         return o.payment_status !== 'LUNAS' && sisa > 0;
       });
@@ -1771,11 +1772,48 @@ function laundryApp() {
           _reportTrendChart = null;
         }
     
-        // Pertahankan logika ekstraksi data tren dari renderReportCharts() lama Anda
-        // Pastikan menghasilkan tiga array berikut berdasarkan this.reportTrendMode:
-        const labels = [];       // ganti dengan array label tanggal/minggu/bulan lama Anda
-        const revenues = [];     // ganti dengan array nilai omzet lama Anda
-        const expenses = [];     // ganti dengan array nilai biaya lama Anda
+        const bulanPendek = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+        const rawTrend = Array.isArray(this.reportData.trend_daily) ? this.reportData.trend_daily : [];
+        const bucketMap = new Map();
+
+        for (const row of rawTrend) {
+          const dateStr = String(row?.date || '').slice(0, 10);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) continue;
+
+          const [y, m, d] = dateStr.split('-').map(Number);
+          let key = dateStr;
+          let label = `${d} ${bulanPendek[m - 1]}`;
+
+          if (this.reportTrendMode === 'weekly') {
+            const dt = new Date(y, m - 1, d);
+            const day = dt.getDay();
+            const diffToMonday = day === 0 ? -6 : 1 - day;
+            dt.setDate(dt.getDate() + diffToMonday);
+            const wy = dt.getFullYear();
+            const wm = dt.getMonth() + 1;
+            const wd = dt.getDate();
+            key = `${wy}-${String(wm).padStart(2, '0')}-${String(wd).padStart(2, '0')}`;
+            label = `Mgg ${wd} ${bulanPendek[wm - 1]}`;
+          } else if (this.reportTrendMode === 'monthly') {
+            key = `${y}-${String(m).padStart(2, '0')}`;
+            label = `${bulanPendek[m - 1]} ${y}`;
+          }
+
+          if (!bucketMap.has(key)) {
+            bucketMap.set(key, { label, revenue: 0, expense: 0 });
+          }
+          const bucket = bucketMap.get(key);
+          bucket.revenue += Number(row.revenue) || 0;
+          bucket.expense += Number(row.expense) || 0;
+        }
+
+        const sortedBuckets = Array.from(bucketMap.entries())
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([, val]) => val);
+
+        const labels = sortedBuckets.map((b) => b.label);
+        const revenues = sortedBuckets.map((b) => b.revenue);
+        const expenses = sortedBuckets.map((b) => b.expense);
     
         _reportTrendChart = new Chart(trendCanvas.getContext('2d'), {
           type: 'bar',
