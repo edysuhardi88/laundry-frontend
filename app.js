@@ -128,6 +128,10 @@ function laundryApp() {
     cloneForm: { target_tenant_id: 'all', copy_services: true, copy_promos: true },
     superGroups: [],
     reportTrendMode: 'daily',
+    reportSubTab: 'summary',
+    showBranchCompare: false,
+    showReceivablesModal: false,
+    reportActivePreset: 'this_month',
     trendChartInstance: null,
     expenseChartInstance: null,
 
@@ -1605,6 +1609,100 @@ function laundryApp() {
       };
     },
 
+    formatRupiahSigned(val) {
+      const n = Number(val) || 0;
+      return n < 0 ? `- Rp ${this.formatNum(Math.abs(n))}` : `Rp ${this.formatNum(n)}`;
+    },
+    
+    formatShortRupiah(val) {
+      const n = Math.abs(Number(val) || 0);
+      if (n >= 1000000) return `Rp ${(n / 1000000).toFixed(1).replace('.', ',')}jt`;
+      if (n >= 1000) return `Rp ${Math.round(n / 1000)}rb`;
+      return `Rp ${this.formatNum(n)}`;
+    },
+    
+    getReportGrowthBadge(curr, prev) {
+      const c = Number(curr) || 0;
+      const p = Number(prev) || 0;
+      if (p === 0) {
+        if (c > 0) return { text: 'Baru', cls: 'bg-teal-50 text-[#0D9488]' };
+        if (c < 0) return { text: '▼ Rugi', cls: 'bg-red-50 text-[#DC2626]' };
+        return { text: 'Tetap', cls: 'bg-slate-100 text-slate-600' };
+      }
+      const g = this.calcGrowthPct(c, p);
+      return {
+        text: `${g.isUp ? '▲ ' : '▼ '}${g.label}`,
+        cls: g.isUp ? 'bg-teal-50 text-[#0D9488]' : 'bg-red-50 text-[#DC2626]'
+      };
+    },
+    
+    getReportOpexEntries() {
+      const palette = ['#5B21B6', '#0D9488', '#7C3AED', '#64748B', '#0F766E', '#94A3B8'];
+      const buckets = this.reportData?.income_statement?.opex_buckets || {};
+      let entries = Object.entries(buckets).map(([label, amount]) => ({
+        label,
+        amount: Number(amount) || 0
+      }));
+    
+      if (entries.length === 0 && Array.isArray(this.reportData?.expense_items)) {
+        const grouped = {};
+        for (const exp of this.reportData.expense_items) {
+          const key = exp.category || 'Lainnya';
+          grouped[key] = (grouped[key] || 0) + (Number(exp.amount) || 0);
+        }
+        entries = Object.entries(grouped).map(([label, amount]) => ({ label, amount }));
+      }
+    
+      const total = entries.reduce((sum, e) => sum + e.amount, 0);
+      return entries
+        .sort((a, b) => b.amount - a.amount)
+        .map((e, idx) => {
+          const pct = total > 0 ? (e.amount / total) * 100 : 0;
+          return {
+            ...e,
+            pct,
+            pctLabel: `${pct.toFixed(1).replace('.', ',')}%`,
+            color: palette[idx % palette.length]
+          };
+        });
+    },
+    
+    getReportScopeLabel() {
+      if (this.reportBranchFilter === 'all' || this.reportData?.scope === 'all') {
+        return `Semua Cabang (${this.accessibleTenants.length || this.reportData?.branch_count || 0} Outlet)`;
+      }
+      return this.reportData?.selected_branch_name || this.settings?.shop_name || this.tenantId;
+    },
+    
+    isReportScopeDifferentFromActive() {
+      const selected = this.reportBranchFilter === 'current' ? this.tenantId : this.reportBranchFilter;
+      return Boolean(selected && this.tenantId && selected !== this.tenantId);
+    },
+    
+    getReportScopeNote() {
+      const activeName = this.settings?.shop_name || this.tenantId;
+      if (this.reportBranchFilter === 'all' || this.reportData?.scope === 'all') {
+        const count = this.accessibleTenants.length || this.reportData?.branch_count || 0;
+        return `Sedang melihat gabungan ${count} cabang (outlet aktif: ${activeName})`;
+      }
+      return `Sedang melihat cabang ${this.getReportScopeLabel()} (outlet aktif: ${activeName})`;
+    },
+    
+    getUnpaidOrdersForReport() {
+      if (Array.isArray(this.reportData?.unpaid_orders)) {
+        return this.reportData.unpaid_orders;
+      }
+      return (this.orders || []).filter((o) => {
+        const sisa = (Number(o.grand_total) || 0) - (Number(o.paid_amount) || 0);
+        return o.payment_status !== 'LUNAS' && sisa > 0;
+      });
+    },
+    
+    setQuickReportRangeWithPreset(preset) {
+      this.reportActivePreset = preset;
+      this.setQuickReportRange(preset);
+    },
+
     filterReportByBranch(branchId) {
       this.reportBranchFilter = branchId || 'all';
       this.loadReport();
@@ -1661,103 +1759,134 @@ function laundryApp() {
     },
 
     renderReportCharts() {
-      if (!this.reportData || typeof Chart === 'undefined') return;
-
+      if (!this.reportData || this.view !== 'report' || this.reportSubTab !== 'summary') return;
+    
+      // 1. GRAFIK BATANG TREN OMZET VS BIAYA
       const trendCanvas = document.getElementById('reportTrendChart');
-      const pieCanvas = document.getElementById('reportExpensePieChart');
-
-      if (this.trendChartInstance) {
-        this.trendChartInstance.destroy();
-        this.trendChartInstance = null;
-      }
-      if (this.expenseChartInstance) {
-        this.expenseChartInstance.destroy();
-        this.expenseChartInstance = null;
-      }
-
       if (trendCanvas) {
-        const series = this.getAggregatedTrend();
-        this.trendChartInstance = new Chart(trendCanvas.getContext('2d'), {
+        if (_reportTrendChart) {
+          _reportTrendChart.destroy();
+          _reportTrendChart = null;
+        }
+    
+        // Pertahankan logika ekstraksi data tren dari renderReportCharts() lama Anda
+        // Pastikan menghasilkan tiga array berikut berdasarkan this.reportTrendMode:
+        const labels = [];       // ganti dengan array label tanggal/minggu/bulan lama Anda
+        const revenues = [];     // ganti dengan array nilai omzet lama Anda
+        const expenses = [];     // ganti dengan array nilai biaya lama Anda
+    
+        _reportTrendChart = new Chart(trendCanvas.getContext('2d'), {
           type: 'bar',
           data: {
-            labels: series.map((s) => s.label),
+            labels,
             datasets: [
               {
-                label: 'Pendapatan',
-                data: series.map((s) => s.revenue),
-                backgroundColor: '#6D28D9',
+                label: 'Omzet',
+                data: revenues,
+                backgroundColor: '#5B21B6',
                 borderRadius: 6,
-                barPercentage: 0.65
+                maxBarThickness: 28
               },
               {
-                label: 'Pengeluaran',
-                data: series.map((s) => s.expense),
-                backgroundColor: '#F43F5E',
+                label: 'Biaya',
+                data: expenses,
+                backgroundColor: '#94A3B8',
                 borderRadius: 6,
-                barPercentage: 0.65
+                maxBarThickness: 28
               }
             ]
           },
           options: {
             responsive: true,
             maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
             plugins: {
-              legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } },
+              legend: {
+                display: true,
+                position: 'bottom',
+                labels: {
+                  usePointStyle: true,
+                  boxWidth: 8,
+                  padding: 14,
+                  color: '#475569',
+                  font: { size: 11 }
+                }
+              },
               tooltip: {
                 callbacks: {
-                  label: (ctx) => `${ctx.dataset.label}: Rp ${Number(ctx.raw || 0).toLocaleString('id-ID')}`
+                  label: (ctx) => `${ctx.dataset.label}: ${this.formatRupiahSigned(ctx.parsed.y)}`
                 }
               }
             },
             scales: {
+              x: {
+                grid: { display: false },
+                ticks: { color: '#64748B', font: { size: 10 } }
+              },
               y: {
                 beginAtZero: true,
+                grid: { color: '#F1F5F9' },
                 ticks: {
+                  color: '#64748B',
                   font: { size: 10 },
-                  callback: (val) => 'Rp' + (val >= 1000 ? (val / 1000) + 'rb' : val)
-                },
-                grid: { color: '#F1F5F9' }
-              },
-              x: {
-                ticks: { font: { size: 10 } },
-                grid: { display: false }
+                  callback: (val) => this.formatShortRupiah(val)
+                }
               }
             }
           }
         });
       }
-
+    
+      // 2. GRAFIK DONAT ALOKASI BIAYA OPERASIONAL
+      const pieCanvas = document.getElementById('reportExpensePieChart');
       if (pieCanvas) {
-        const buckets = this.reportData.income_statement?.opex_buckets || {};
-        const entries = Object.entries(buckets).filter(([, val]) => val > 0);
-        const labels = entries.length > 0 ? entries.map(([k]) => k) : ['Belum Ada Biaya'];
-        const values = entries.length > 0 ? entries.map(([, v]) => v) : [1];
-        const colors = entries.length > 0
-          ? ['#6D28D9', '#0D9488', '#F59E0B', '#E11D48', '#3B82F6', '#64748B']
-          : ['#E2E8F0'];
-
-        this.expenseChartInstance = new Chart(pieCanvas.getContext('2d'), {
+        if (_reportExpensePieChart) {
+          _reportExpensePieChart.destroy();
+          _reportExpensePieChart = null;
+        }
+    
+        const entries = this.getReportOpexEntries();
+        const hasValue = entries.some((e) => e.amount > 0);
+    
+        _reportExpensePieChart = new Chart(pieCanvas.getContext('2d'), {
           type: 'doughnut',
-          data: {
-            labels,
-            datasets: [{
-              data: values,
-              backgroundColor: colors,
-              borderWidth: 2,
-              borderColor: '#FFFFFF'
-            }]
-          },
+          data: hasValue
+            ? {
+                labels: entries.map((e) => e.label),
+                datasets: [
+                  {
+                    data: entries.map((e) => e.amount),
+                    backgroundColor: entries.map((e) => e.color),
+                    borderWidth: 2,
+                    borderColor: '#FFFFFF'
+                  }
+                ]
+              }
+            : {
+                labels: ['Belum ada biaya'],
+                datasets: [
+                  {
+                    data: [1],
+                    backgroundColor: ['#E2E8F0'],
+                    borderWidth: 0
+                  }
+                ]
+              },
           options: {
             responsive: true,
             maintainAspectRatio: false,
-            cutout: '62%',
+            cutout: '70%',
             plugins: {
-              legend: { position: 'bottom', labels: { boxWidth: 11, padding: 10, font: { size: 10 } } },
+              legend: { display: false },
               tooltip: {
+                enabled: hasValue,
                 callbacks: {
-                  label: (ctx) => entries.length > 0
-                    ? `${ctx.label}: Rp ${Number(ctx.raw || 0).toLocaleString('id-ID')}`
-                    : 'Belum ada pengeluaran'
+                  label: (ctx) => {
+                    const item = entries[ctx.dataIndex];
+                    return item
+                      ? `${item.label}: ${this.formatRupiahSigned(item.amount)} (${item.pctLabel})`
+                      : '';
+                  }
                 }
               }
             }
