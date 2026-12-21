@@ -1503,43 +1503,46 @@
 
           <div class="max-w-md lg:max-w-none mx-auto px-3.5 py-3.5 lg:px-6 lg:py-5 space-y-3.5 lg:space-y-5">
             <!-- 2. Kartu Filter & Cakupan Laporan -->
-            <div class="bg-white border border-[#E2E8F0] rounded-2xl p-4 lg:p-5 flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center">
-              <!-- Baris Status Cakupan -->
-              <div class="space-y-1 lg:w-full">
-                <div class="flex items-center justify-between lg:justify-start gap-2 lg:gap-2.5">
-                  <span class="text-xs font-bold text-[#1E293B]">Cakupan Laporan:</span>
-                  <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#EDE9FE] text-[#5B21B6] truncate max-w-[65%] lg:max-w-none"
-                        x-text="getReportScopeLabel()"></span>
+            <div class="bg-white border border-[#E2E8F0] rounded-2xl p-4 lg:p-5 flex flex-col gap-3">
+              <!-- Baris 1 (Desktop): Cakupan di kiri, Dropdown & Bandingkan di kanan -->
+              <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
+                <!-- Status Cakupan -->
+                <div class="space-y-1 min-w-0">
+                  <div class="flex items-center justify-between lg:justify-start gap-2 lg:gap-2.5">
+                    <span class="text-xs font-bold text-[#1E293B] shrink-0">Cakupan Laporan:</span>
+                    <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#EDE9FE] text-[#5B21B6] truncate max-w-[65%] lg:max-w-none"
+                          x-text="getReportScopeLabel()"></span>
+                  </div>
+                  <p x-show="isReportScopeDifferentFromActive()"
+                     class="text-[11px] text-slate-500 leading-snug"
+                     x-text="getReportScopeNote()"></p>
                 </div>
-                <p x-show="isReportScopeDifferentFromActive()"
-                   class="text-[11px] text-slate-500 leading-snug"
-                   x-text="getReportScopeNote()"></p>
-              </div>
 
-              <!-- Dropdown Cabang + Tombol Bandingkan Cabang -->
-              <div x-show="accessibleTenants.length > 1" class="grid grid-cols-2 lg:flex lg:items-center gap-2 lg:shrink-0">
-                <select :value="reportBranchFilter === 'current' ? tenantId : reportBranchFilter"
-                        @change="filterReportByBranch($event.target.value)"
-                        class="w-full lg:w-56 px-2.5 py-2 border border-[#E2E8F0] rounded-xl text-xs font-medium text-[#1E293B] bg-white focus:outline-none focus:border-[#5B21B6]">
-                  <option value="all" x-text="`Semua Cabang (${accessibleTenants.length} Outlet)`"></option>
-                  <template x-for="b in accessibleTenants" :key="b.tenant_id">
-                    <option :value="b.tenant_id" x-text="b.shop_name"></option>
-                  </template>
-                </select>
-                <button type="button"
-                        @click="showBranchCompare = !showBranchCompare"
-                        :class="showBranchCompare ? 'bg-[#EDE9FE] text-[#5B21B6] border-[#C4B5FD]' : 'bg-white text-[#1E293B] border-[#E2E8F0] hover:bg-slate-50'"
-                        class="flex items-center justify-center gap-1.5 px-2.5 lg:px-3.5 py-2 lg:whitespace-nowrap border rounded-xl text-xs font-semibold transition">
-                  <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M3 14h18M9 4v16M15 4v16M4 4h16a1 1 0 011 1v14a1 1 0 01-1 1H4a1 1 0 01-1-1V5a1 1 0 011-1z" />
-                  </svg>
-                  <span class="truncate">Bandingkan Cabang</span>
-                </button>
+                <!-- Dropdown Cabang + Tombol Bandingkan Cabang -->
+                <div x-show="accessibleTenants.length > 1" class="grid grid-cols-2 lg:flex lg:items-center gap-2 lg:shrink-0">
+                  <select :value="reportBranchFilter === 'current' ? tenantId : reportBranchFilter"
+                          @change="filterReportByBranch($event.target.value)"
+                          class="w-full lg:w-60 px-2.5 pr-7 py-2 border border-[#E2E8F0] rounded-xl text-xs font-medium text-[#1E293B] bg-white focus:outline-none focus:border-[#5B21B6]">
+                    <option value="all" x-text="`Semua Cabang (${accessibleTenants.length} Outlet)`"></option>
+                    <template x-for="b in accessibleTenants" :key="b.tenant_id">
+                      <option :value="b.tenant_id" x-text="b.shop_name"></option>
+                    </template>
+                  </select>
+                  <button type="button"
+                          @click="showBranchCompare = !showBranchCompare"
+                          :class="showBranchCompare ? 'bg-[#EDE9FE] text-[#5B21B6] border-[#C4B5FD]' : 'bg-white text-[#1E293B] border-[#E2E8F0] hover:bg-slate-50'"
+                          class="flex items-center justify-center gap-1.5 px-2.5 lg:px-3.5 py-2 border rounded-xl text-xs font-semibold lg:whitespace-nowrap transition">
+                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M3 14h18M9 4v16M15 4v16M4 4h16a1 1 0 011 1v14a1 1 0 01-1 1H4a1 1 0 01-1-1V5a1 1 0 011-1z" />
+                    </svg>
+                    <span class="truncate">Bandingkan Cabang</span>
+                  </button>
+                </div>
               </div>
 
               <!-- Toggle Tabel Ringkas Perbandingan Cabang (4 Kolom) -->
               <div x-show="showBranchCompare && accessibleTenants.length > 1"
-                   class="border border-[#E2E8F0] rounded-xl overflow-hidden lg:w-full lg:order-last">
+                   class="border border-[#E2E8F0] rounded-xl overflow-hidden lg:order-last">
                 <template x-if="(reportData?.branch_breakdown || []).length > 0">
                   <div class="overflow-x-auto">
                     <table class="w-full text-[11px] text-left">
@@ -1576,91 +1579,94 @@
                 </div>
               </div>
 
-              <!-- Preset Rentang Tanggal -->
-              <div class="grid grid-cols-3 lg:flex lg:items-center gap-1.5 lg:shrink-0">
-                <button type="button"
-                        @click="setQuickReportRangeWithPreset('last_7_days')"
-                        :class="reportActivePreset === 'last_7_days' ? 'bg-[#EDE9FE] text-[#5B21B6] font-semibold border-[#DDD6FE]' : 'bg-white text-slate-600 border-[#E2E8F0] hover:bg-slate-50'"
-                        class="px-2 lg:px-3 py-1.5 rounded-xl border text-[11px] lg:whitespace-nowrap transition flex items-center justify-center gap-1">
-                  <svg x-show="reportActivePreset === 'last_7_days'" class="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                  </svg>
-                  <span class="truncate">7 Hari Terakhir</span>
-                </button>
-                <button type="button"
-                        @click="setQuickReportRangeWithPreset('this_month')"
-                        :class="reportActivePreset === 'this_month' ? 'bg-[#EDE9FE] text-[#5B21B6] font-semibold border-[#DDD6FE]' : 'bg-white text-slate-600 border-[#E2E8F0] hover:bg-slate-50'"
-                        class="px-2 lg:px-3 py-1.5 rounded-xl border text-[11px] lg:whitespace-nowrap transition flex items-center justify-center gap-1">
-                  <svg x-show="reportActivePreset === 'this_month'" class="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                  </svg>
-                  <span>Bulan Ini</span>
-                </button>
-                <button type="button"
-                        @click="setQuickReportRangeWithPreset('last_month')"
-                        :class="reportActivePreset === 'last_month' ? 'bg-[#EDE9FE] text-[#5B21B6] font-semibold border-[#DDD6FE]' : 'bg-white text-slate-600 border-[#E2E8F0] hover:bg-slate-50'"
-                        class="px-2 lg:px-3 py-1.5 rounded-xl border text-[11px] lg:whitespace-nowrap transition flex items-center justify-center gap-1">
-                  <svg x-show="reportActivePreset === 'last_month'" class="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                  </svg>
-                  <span>Bulan Lalu</span>
-                </button>
-              </div>
-
-              <!-- Dua Input Tanggal dengan Ikon Kalender di Sisi Kiri -->
-              <div class="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 lg:w-[300px] lg:shrink-0">
-                <div class="relative">
-                  <svg class="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                  </svg>
-                  <input type="date"
-                         x-model="reportFilter.start_date"
-                         @input="reportActivePreset = ''"
-                         class="w-full pl-8 pr-2 py-2 border border-[#E2E8F0] rounded-xl text-[11px] tabular-nums text-[#1E293B] bg-white focus:outline-none focus:border-[#5B21B6] [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer" />
+              <!-- Baris 2 (Desktop): Preset, Input Tanggal & Terapkan di kiri; Ekspor di kanan -->
+              <div class="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:gap-2 lg:pt-3 lg:border-t lg:border-slate-100">
+                <!-- Preset Rentang Tanggal -->
+                <div class="grid grid-cols-3 lg:flex lg:items-center gap-1.5 lg:shrink-0">
+                  <button type="button"
+                          @click="setQuickReportRangeWithPreset('last_7_days')"
+                          :class="reportActivePreset === 'last_7_days' ? 'bg-[#EDE9FE] text-[#5B21B6] font-semibold border-[#DDD6FE]' : 'bg-white text-slate-600 border-[#E2E8F0] hover:bg-slate-50'"
+                          class="px-2 lg:px-3 py-1.5 lg:py-2 rounded-xl border text-[11px] lg:whitespace-nowrap transition flex items-center justify-center gap-1">
+                    <svg x-show="reportActivePreset === 'last_7_days'" class="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                    <span class="truncate">7 Hari Terakhir</span>
+                  </button>
+                  <button type="button"
+                          @click="setQuickReportRangeWithPreset('this_month')"
+                          :class="reportActivePreset === 'this_month' ? 'bg-[#EDE9FE] text-[#5B21B6] font-semibold border-[#DDD6FE]' : 'bg-white text-slate-600 border-[#E2E8F0] hover:bg-slate-50'"
+                          class="px-2 lg:px-3 py-1.5 lg:py-2 rounded-xl border text-[11px] lg:whitespace-nowrap transition flex items-center justify-center gap-1">
+                    <svg x-show="reportActivePreset === 'this_month'" class="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                    <span>Bulan Ini</span>
+                  </button>
+                  <button type="button"
+                          @click="setQuickReportRangeWithPreset('last_month')"
+                          :class="reportActivePreset === 'last_month' ? 'bg-[#EDE9FE] text-[#5B21B6] font-semibold border-[#DDD6FE]' : 'bg-white text-slate-600 border-[#E2E8F0] hover:bg-slate-50'"
+                          class="px-2 lg:px-3 py-1.5 lg:py-2 rounded-xl border text-[11px] lg:whitespace-nowrap transition flex items-center justify-center gap-1">
+                    <svg x-show="reportActivePreset === 'last_month'" class="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                    <span>Bulan Lalu</span>
+                  </button>
                 </div>
-                <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" />
-                </svg>
-                <div class="relative">
-                  <svg class="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+
+                <!-- Dua Input Tanggal dengan Ikon Kalender di Sisi Kiri -->
+                <div class="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 lg:w-[290px] lg:shrink-0">
+                  <div class="relative">
+                    <svg class="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                    </svg>
+                    <input type="date"
+                           x-model="reportFilter.start_date"
+                           @input="reportActivePreset = ''"
+                           class="w-full pl-8 pr-2 py-2 border border-[#E2E8F0] rounded-xl text-[11px] tabular-nums text-[#1E293B] bg-white focus:outline-none focus:border-[#5B21B6] [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer" />
+                  </div>
+                  <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" />
                   </svg>
-                  <input type="date"
-                         x-model="reportFilter.end_date"
-                         @input="reportActivePreset = ''"
-                         class="w-full pl-8 pr-2 py-2 border border-[#E2E8F0] rounded-xl text-[11px] tabular-nums text-[#1E293B] bg-white focus:outline-none focus:border-[#5B21B6] [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer" />
+                  <div class="relative">
+                    <svg class="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                    </svg>
+                    <input type="date"
+                           x-model="reportFilter.end_date"
+                           @input="reportActivePreset = ''"
+                           class="w-full pl-8 pr-2 py-2 border border-[#E2E8F0] rounded-xl text-[11px] tabular-nums text-[#1E293B] bg-white focus:outline-none focus:border-[#5B21B6] [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer" />
+                  </div>
                 </div>
-              </div>
 
-              <!-- Tombol Utama Ungu Terapkan Filter -->
-              <button type="button"
-                      @click="loadReport"
-                      class="w-full lg:w-auto lg:px-5 py-2.5 lg:py-2 bg-[#5B21B6] ... lg:shrink-0 hover:bg-[#4C1D95] text-white font-semibold rounded-xl text-xs transition">
-                Terapkan Filter
-              </button>
+                <!-- Tombol Utama Ungu Terapkan Filter -->
+                <button type="button"
+                        @click="loadReport"
+                        class="w-full lg:w-auto lg:px-4 py-2.5 lg:py-2 bg-[#5B21B6] hover:bg-[#4C1D95] text-white font-semibold rounded-xl text-xs lg:whitespace-nowrap lg:shrink-0 transition">
+                  Terapkan Filter
+                </button>
 
-              <!-- Dua Tombol Outline Netral untuk Ekspor -->
-              <div x-show="reportData" class="grid grid-cols-2 lg:flex lg:items-center gap-2 lg:ml-auto lg:shrink-0">
-                <button type="button"
-                        @click="downloadReportPDF()"
-                        class="flex items-center justify-center gap-1.5 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition lg:px-3.5 lg:whitespace-nowrap">
-                  <svg class="w-3.5 h-3.5 text-slate-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 11v6m0 0l-2.5-2.5M12 17l2.5-2.5" />
-                  </svg>
-                  <span>Download PDF</span>
-                </button>
-                <button type="button"
-                        @click="exportReportExcel()"
-                        class="flex items-center justify-center gap-1.5 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition lg:px-3.5 lg:whitespace-nowrap">
-                  <svg class="w-3.5 h-3.5 text-slate-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7m0 10a2 2 0 002 2h2a2 2 0 002-2V7a2 2 0 00-2-2h-2a2 2 0 00-2 2" />
-                  </svg>
-                  <span>Export Excel</span>
-                </button>
+                <!-- Dua Tombol Outline Netral untuk Ekspor -->
+                <div x-show="reportData" class="grid grid-cols-2 lg:flex lg:items-center gap-2 lg:ml-auto lg:shrink-0">
+                  <button type="button"
+                          @click="downloadReportPDF()"
+                          class="flex items-center justify-center gap-1.5 py-2 lg:px-3.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold rounded-xl text-xs lg:whitespace-nowrap transition">
+                    <svg class="w-3.5 h-3.5 text-slate-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M12 11v6m0 0l-2.5-2.5M12 17l2.5-2.5" />
+                    </svg>
+                    <span>Download PDF</span>
+                  </button>
+                  <button type="button"
+                          @click="exportReportExcel()"
+                          class="flex items-center justify-center gap-1.5 py-2 lg:px-3.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold rounded-xl text-xs lg:whitespace-nowrap transition">
+                    <svg class="w-3.5 h-3.5 text-slate-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7m0 10a2 2 0 002 2h2a2 2 0 002-2V7a2 2 0 00-2-2h-2a2 2 0 00-2 2" />
+                    </svg>
+                    <span>Export Excel</span>
+                  </button>
+                </div>
               </div>
             </div>
-
+            
             <!-- 3. Sub-tab Internal -->
             <template x-if="reportData">
               <div class="space-y-3.5 lg:space-y-5">
