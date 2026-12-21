@@ -1484,334 +1484,522 @@
         </main>
 
         <!-- ===================================================== -->
-        <!-- TAB D: DASBOR LAPORAN KEUANGAN LENGKAP                -->
+        <!-- TAB D: DASBOR LAPORAN KEUANGAN (MOBILE-FIRST)         -->
         <!-- ===================================================== -->
-        <main x-show="view === 'report' && user?.role === 'OWNER'" class="p-4 lg:p-6 space-y-5">
-          <!-- Header Filter & Tombol Ekspor Ganda -->
-          <div class="bg-white p-4 lg:p-5 rounded-2xl shadow-sm border border-slate-200/80 space-y-3.5">
-            <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-              <div>
-                <h2 class="text-base lg:text-lg font-bold text-slate-900">Dasbor Laporan Keuangan & Audit</h2>
-                <p class="text-xs text-slate-500">Laporan Laba Rugi, Arus Kas Fisik/Digital, Grafik Tren, dan Ekspor Dokumen</p>
-                <p x-show="reportData?.selected_branch_name"
-                   class="inline-block mt-1 px-2 py-0.5 rounded-md bg-[#EDE9FE] text-[#5B21B6] text-[11px] font-bold"
-                   x-text="`Cakupan: ${reportData?.selected_branch_name}`"></p>
+        <main x-show="view === 'report' && user?.role === 'OWNER'" class="min-h-screen bg-[#F8FAFC] pb-24">
+          <!-- 1. Header Atas Ringkas (tinggi 40px) -->
+          <div class="bg-[#5B21B6] text-white">
+            <div class="max-w-md mx-auto h-10 px-4 flex items-center justify-between gap-2 text-xs">
+              <div class="flex items-center gap-1.5 min-w-0 truncate">
+                <svg class="w-3.5 h-3.5 shrink-0 text-violet-200" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M3 9l1.5-5h15L21 9M4 9v10a1 1 0 001 1h14a1 1 0 001-1V9M9 20v-6h6v6" />
+                </svg>
+                <span class="text-violet-200 shrink-0">Outlet Aktif:</span>
+                <span class="font-semibold truncate" x-text="settings?.shop_name || tenantId || 'Outlet Aktif'"></span>
               </div>
-
-              <!-- Tombol Ekspor Ganda (PDF A4 & Excel .xlsx) -->
-              <div x-show="reportData" class="grid grid-cols-2 sm:flex items-center gap-2">
-                <button @click="downloadReportPDF()"
-                        class="flex items-center justify-center gap-1.5 px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded-xl text-xs shadow-sm transition">
-                  <span>📄 Download PDF</span>
-                </button>
-                <button @click="exportReportExcel()"
-                        class="flex items-center justify-center gap-1.5 px-3.5 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white font-semibold rounded-xl text-xs shadow-sm transition">
-                  <span>📊 Export Excel</span>
-                </button>
-              </div>
-            </div>
-
-            <!-- Filter Cepat & Rentang Tanggal -->
-            <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 pt-2 border-t border-slate-100">
-              <div class="flex flex-wrap items-center gap-1.5">
-                <!-- Filter Cabang Laporan Keuangan (Semua Cabang atau Per Cabang) -->
-                <div x-show="accessibleTenants.length > 1" class="flex items-center gap-1.5 mr-1">
-                  <select :value="reportBranchFilter === 'current' ? tenantId : reportBranchFilter"
-                          @change="filterReportByBranch($event.target.value)"
-                          class="px-2.5 py-1.5 border border-[#C4B5FD] rounded-lg text-[11px] font-bold bg-[#EDE9FE] text-[#5B21B6] focus:outline-none focus:border-[#6D28D9]">
-                    <option value="all" x-text="`Semua Cabang (${accessibleTenants.length} Outlet)`"></option>
-                    <template x-for="b in accessibleTenants" :key="b.tenant_id">
-                      <option :value="b.tenant_id" x-text="`${b.shop_name} (${b.tenant_id})`"></option>
-                    </template>
-                  </select>
-                  <button type="button"
-                          x-show="reportData && reportData.selected_branch !== 'all'"
-                          @click="filterReportByBranch('all')"
-                          class="px-2 py-1 rounded-lg text-[10px] font-bold bg-slate-100 hover:bg-[#EDE9FE] text-[#5B21B6] transition">
-                    Gabungkan Semua
-                  </button>
-                </div>
-                <button @click="setQuickReportRange('last_7_days')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 hover:bg-[#EDE9FE] hover:text-[#5B21B6] text-slate-600 transition">7 Hari Terakhir</button>
-                <button @click="setQuickReportRange('this_month')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 hover:bg-[#EDE9FE] hover:text-[#5B21B6] text-slate-600 transition">Bulan Ini</button>
-                <button @click="setQuickReportRange('last_month')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 hover:bg-[#EDE9FE] hover:text-[#5B21B6] text-slate-600 transition">Bulan Lalu</button>
-              </div>
-
-              <div class="grid grid-cols-2 lg:flex lg:items-center gap-2">
-                <input type="date" x-model="reportFilter.start_date" class="w-full lg:w-36 px-3 py-1.5 border border-slate-300 rounded-xl text-xs focus:outline-none focus:border-[#6D28D9]" />
-                <input type="date" x-model="reportFilter.end_date" class="w-full lg:w-36 px-3 py-1.5 border border-slate-300 rounded-xl text-xs focus:outline-none focus:border-[#6D28D9]" />
-                <button @click="loadReport" class="col-span-2 lg:w-auto px-4 bg-[#6D28D9] hover:bg-[#5B21B6] text-white font-semibold py-2 rounded-xl text-xs transition">
-                  Terapkan Filter
-                </button>
-              </div>
+              <span class="shrink-0 text-[10px] font-medium px-2 py-0.5 rounded bg-white/15 text-white">Laporan</span>
             </div>
           </div>
 
-          <template x-if="reportData">
-            <div class="space-y-5">
-              <!-- 1. KPI CARDS DENGAN INDIKATOR PERSENTASE VS PERIODE SEBELUMNYA -->
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5 lg:gap-4">
-                <!-- KPI Total Pendapatan -->
-                <div class="bg-white p-4 lg:p-5 rounded-2xl border border-slate-200/80 shadow-sm">
-                  <div class="flex items-center justify-between">
-                    <span class="text-xs font-semibold text-slate-500">Total Pendapatan</span>
-                    <template x-if="true">
-                      <span class="px-2 py-0.5 rounded-full text-[11px] font-bold"
-                            :class="calcGrowthPct(reportData.summary.gross_revenue, reportData.summary.prev_revenue).isUp ? 'bg-teal-50 text-[#0D9488]' : 'bg-rose-50 text-rose-600'"
-                            x-text="(calcGrowthPct(reportData.summary.gross_revenue, reportData.summary.prev_revenue).isUp ? '▲ ' : '▼ ') + calcGrowthPct(reportData.summary.gross_revenue, reportData.summary.prev_revenue).label"></span>
-                    </template>
-                  </div>
-                  <p class="text-xl lg:text-2xl font-extrabold text-slate-900 mt-2" x-text="'Rp ' + formatNum(reportData.summary.gross_revenue)"></p>
-                  <p class="text-[11px] text-slate-400 mt-1">
-                    <span x-text="reportData.summary.total_orders"></span> transaksi • Sebelumnya: Rp <span x-text="formatNum(reportData.summary.prev_revenue)"></span>
-                  </p>
+          <div class="max-w-md mx-auto px-3.5 py-3.5 space-y-3.5">
+            <!-- 2. Kartu Filter & Cakupan Laporan -->
+            <div class="bg-white border border-[#E2E8F0] rounded-2xl p-4 space-y-3">
+              <!-- Baris Status Cakupan -->
+              <div class="space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-bold text-[#1E293B]">Cakupan Laporan:</span>
+                  <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#EDE9FE] text-[#5B21B6] truncate max-w-[65%]"
+                        x-text="getReportScopeLabel()"></span>
                 </div>
+                <p x-show="isReportScopeDifferentFromActive()"
+                   class="text-[11px] text-slate-500 leading-snug"
+                   x-text="getReportScopeNote()"></p>
+              </div>
 
-                <!-- KPI Total Pengeluaran -->
-                <div class="bg-white p-4 lg:p-5 rounded-2xl border border-slate-200/80 shadow-sm">
-                  <div class="flex items-center justify-between">
-                    <span class="text-xs font-semibold text-slate-500">Total Pengeluaran</span>
-                    <template x-if="true">
-                      <span class="px-2 py-0.5 rounded-full text-[11px] font-bold"
-                            :class="!calcGrowthPct(reportData.summary.total_expenses, reportData.summary.prev_expense).isUp ? 'bg-teal-50 text-[#0D9488]' : 'bg-rose-50 text-rose-600'"
-                            x-text="(calcGrowthPct(reportData.summary.total_expenses, reportData.summary.prev_expense).isUp ? '▲ ' : '▼ ') + calcGrowthPct(reportData.summary.total_expenses, reportData.summary.prev_expense).label"></span>
-                    </template>
-                  </div>
-                  <p class="text-xl lg:text-2xl font-extrabold text-rose-600 mt-2" x-text="'Rp ' + formatNum(reportData.summary.total_expenses)"></p>
-                  <p class="text-[11px] text-slate-400 mt-1">
-                    <span x-text="(reportData.expense_items || []).length"></span> pos biaya • Sebelumnya: Rp <span x-text="formatNum(reportData.summary.prev_expense)"></span>
-                  </p>
-                </div>
+              <!-- Dropdown Cabang + Tombol Bandingkan Cabang -->
+              <div x-show="accessibleTenants.length > 1" class="grid grid-cols-2 gap-2">
+                <select :value="reportBranchFilter === 'current' ? tenantId : reportBranchFilter"
+                        @change="filterReportByBranch($event.target.value)"
+                        class="w-full px-2.5 py-2 border border-[#E2E8F0] rounded-xl text-xs font-medium text-[#1E293B] bg-white focus:outline-none focus:border-[#5B21B6]">
+                  <option value="all" x-text="`Semua Cabang (${accessibleTenants.length} Outlet)`"></option>
+                  <template x-for="b in accessibleTenants" :key="b.tenant_id">
+                    <option :value="b.tenant_id" x-text="b.shop_name"></option>
+                  </template>
+                </select>
+                <button type="button"
+                        @click="showBranchCompare = !showBranchCompare"
+                        :class="showBranchCompare ? 'bg-[#EDE9FE] text-[#5B21B6] border-[#C4B5FD]' : 'bg-white text-[#1E293B] border-[#E2E8F0] hover:bg-slate-50'"
+                        class="flex items-center justify-center gap-1.5 px-2.5 py-2 border rounded-xl text-xs font-semibold transition">
+                  <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M3 14h18M9 4v16M15 4v16M4 4h16a1 1 0 011 1v14a1 1 0 01-1 1H4a1 1 0 01-1-1V5a1 1 0 011-1z" />
+                  </svg>
+                  <span class="truncate">Bandingkan Cabang</span>
+                </button>
+              </div>
 
-                <!-- KPI Laba Bersih -->
-                <div class="bg-gradient-to-br from-[#5B21B6] to-[#6D28D9] text-white p-4 lg:p-5 rounded-2xl shadow-sm">
-                  <div class="flex items-center justify-between">
-                    <span class="text-xs font-semibold text-violet-200">Laba Bersih Usaha</span>
-                    <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-white/15 text-white"
-                          x-text="(calcGrowthPct(reportData.summary.net_profit, reportData.summary.prev_net_profit).isUp ? '▲ ' : '▼ ') + calcGrowthPct(reportData.summary.net_profit, reportData.summary.prev_net_profit).label"></span>
+              <!-- Toggle Tabel Ringkas Perbandingan Cabang (4 Kolom) -->
+              <div x-show="showBranchCompare && accessibleTenants.length > 1"
+                   class="border border-[#E2E8F0] rounded-xl overflow-hidden">
+                <template x-if="(reportData?.branch_breakdown || []).length > 0">
+                  <div class="overflow-x-auto">
+                    <table class="w-full text-[11px] text-left">
+                      <thead class="bg-[#F8FAFC] text-slate-600 font-semibold border-b border-[#E2E8F0]">
+                        <tr>
+                          <th class="px-2.5 py-2">Outlet</th>
+                          <th class="px-2 py-2 text-right">Omzet</th>
+                          <th class="px-2 py-2 text-right">Biaya</th>
+                          <th class="px-2 py-2 text-right">Laba Bersih</th>
+                        </tr>
+                      </thead>
+                      <tbody class="divide-y divide-[#E2E8F0]">
+                        <template x-for="b in (reportData?.branch_breakdown || [])" :key="b.tenant_id">
+                          <tr @click="filterReportByBranch(b.tenant_id)" class="hover:bg-[#F8FAFC] cursor-pointer">
+                            <td class="px-2.5 py-2 font-semibold text-[#1E293B]" x-text="b.shop_name"></td>
+                            <td class="px-2 py-2 text-right tabular-nums text-[#1E293B]" x-text="formatRupiahSigned(b.gross_revenue)"></td>
+                            <td class="px-2 py-2 text-right tabular-nums text-[#1E293B]" x-text="formatRupiahSigned(b.total_expenses)"></td>
+                            <td class="px-2 py-2 text-right tabular-nums font-bold"
+                                :class="Number(b.net_profit) < 0 ? 'text-[#DC2626]' : 'text-[#0D9488]'"
+                                x-text="formatRupiahSigned(b.net_profit)"></td>
+                          </tr>
+                        </template>
+                      </tbody>
+                    </table>
                   </div>
-                  <p class="text-xl lg:text-2xl font-extrabold mt-2" x-text="'Rp ' + formatNum(reportData.summary.net_profit)"></p>
-                  <p class="text-[11px] text-violet-200 mt-1">
-                    Sebelumnya: Rp <span x-text="formatNum(reportData.summary.prev_net_profit)"></span>
-                  </p>
+                </template>
+                <div x-show="!(reportData?.branch_breakdown || []).length" class="p-3 text-center space-y-2">
+                  <p class="text-[11px] text-slate-500">Pilih cakupan semua cabang untuk memuat perbandingan antar outlet.</p>
+                  <button type="button"
+                          @click="filterReportByBranch('all')"
+                          class="px-3 py-1 rounded-lg text-[11px] font-semibold bg-[#EDE9FE] text-[#5B21B6]">
+                    Muat Semua Cabang
+                  </button>
                 </div>
               </div>
 
-              <!-- Tabel Performa Antar Cabang (Tampil saat mode Semua Cabang) -->
-              <div x-show="reportData?.scope === 'all' && (reportData?.branch_breakdown || []).length > 1"
-                   class="bg-white p-4 lg:p-5 rounded-2xl border border-slate-200/80 space-y-3 overflow-x-auto">
-                <div class="flex items-center justify-between">
-                  <h3 class="text-xs lg:text-sm font-bold text-slate-900">Perbandingan Performa Antar Cabang</h3>
-                  <span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#EDE9FE] text-[#5B21B6]"
-                        x-text="`${reportData?.branch_count || 0} cabang digabung`"></span>
-                </div>
-                <table class="w-full text-xs text-left min-w-[540px]">
-                  <thead class="bg-slate-50 text-slate-600 uppercase text-[10px]">
-                    <tr>
-                      <th class="px-3 py-2 rounded-l-lg">Cabang</th>
-                      <th class="px-3 py-2 text-center">Order</th>
-                      <th class="px-3 py-2 text-right">Pendapatan</th>
-                      <th class="px-3 py-2 text-right">Pengeluaran</th>
-                      <th class="px-3 py-2 text-right">Laba Bersih</th>
-                      <th class="px-3 py-2 text-right rounded-r-lg">Kas / Digital</th>
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-slate-100">
-                    <template x-for="b in (reportData?.branch_breakdown || [])" :key="b.tenant_id">
-                      <tr>
-                        <td class="px-3 py-2.5 font-semibold text-slate-900">
-                          <button type="button" @click="filterReportByBranch(b.tenant_id)"
-                                  class="text-left hover:text-[#6D28D9] hover:underline transition"
-                                  x-text="b.shop_name"></button>
-                          <div class="text-[10px] font-mono text-slate-400" x-text="b.tenant_id"></div>
-                        </td>
-                        <td class="px-3 py-2.5 text-center font-semibold text-slate-700" x-text="b.total_orders"></td>
-                        <td class="px-3 py-2.5 text-right font-semibold text-slate-900" x-text="'Rp ' + formatNum(b.gross_revenue)"></td>
-                        <td class="px-3 py-2.5 text-right text-rose-600" x-text="'Rp ' + formatNum(b.total_expenses)"></td>
-                        <td class="px-3 py-2.5 text-right font-bold"
-                            :class="b.net_profit >= 0 ? 'text-[#0D9488]' : 'text-rose-600'"
-                            x-text="'Rp ' + formatNum(b.net_profit)"></td>
-                        <td class="px-3 py-2.5 text-right text-[11px] text-slate-600">
-                          <div x-text="'Tunai: Rp ' + formatNum(b.cash_on_hand)"></div>
-                          <div x-text="'Digital: Rp ' + formatNum(b.cash_in_bank)"></div>
-                        </td>
-                      </tr>
-                    </template>
-                  </tbody>
-                </table>
+              <!-- Preset Rentang Tanggal -->
+              <div class="grid grid-cols-3 gap-1.5">
+                <button type="button"
+                        @click="setQuickReportRangeWithPreset('last_7_days')"
+                        :class="reportActivePreset === 'last_7_days' ? 'bg-[#EDE9FE] text-[#5B21B6] font-semibold border-[#DDD6FE]' : 'bg-white text-slate-600 border-[#E2E8F0] hover:bg-slate-50'"
+                        class="px-2 py-1.5 rounded-xl border text-[11px] transition flex items-center justify-center gap-1">
+                  <svg x-show="reportActivePreset === 'last_7_days'" class="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                  </svg>
+                  <span class="truncate">7 Hari Terakhir</span>
+                </button>
+                <button type="button"
+                        @click="setQuickReportRangeWithPreset('this_month')"
+                        :class="reportActivePreset === 'this_month' ? 'bg-[#EDE9FE] text-[#5B21B6] font-semibold border-[#DDD6FE]' : 'bg-white text-slate-600 border-[#E2E8F0] hover:bg-slate-50'"
+                        class="px-2 py-1.5 rounded-xl border text-[11px] transition flex items-center justify-center gap-1">
+                  <svg x-show="reportActivePreset === 'this_month'" class="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                  </svg>
+                  <span>Bulan Ini</span>
+                </button>
+                <button type="button"
+                        @click="setQuickReportRangeWithPreset('last_month')"
+                        :class="reportActivePreset === 'last_month' ? 'bg-[#EDE9FE] text-[#5B21B6] font-semibold border-[#DDD6FE]' : 'bg-white text-slate-600 border-[#E2E8F0] hover:bg-slate-50'"
+                        class="px-2 py-1.5 rounded-xl border text-[11px] transition flex items-center justify-center gap-1">
+                  <svg x-show="reportActivePreset === 'last_month'" class="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                  </svg>
+                  <span>Bulan Lalu</span>
+                </button>
               </div>
 
-              <!-- 2. DASHBOARD GRAFIK VISUAL (TREN & PIE ALOKASI BIAYA) -->
-              <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6">
-                <!-- Grafik Tren Pendapatan vs Pengeluaran -->
-                <div class="bg-white p-4 lg:p-5 rounded-2xl border border-slate-200/80 lg:col-span-8 space-y-3">
-                  <div class="flex items-center justify-between gap-2">
+              <!-- Dua Input Tanggal dengan Ikon Kalender di Sisi Kiri -->
+              <div class="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
+                <div class="relative">
+                  <svg class="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                  </svg>
+                  <input type="date"
+                         x-model="reportFilter.start_date"
+                         @input="reportActivePreset = ''"
+                         class="w-full pl-8 pr-2 py-2 border border-[#E2E8F0] rounded-xl text-[11px] tabular-nums text-[#1E293B] bg-white focus:outline-none focus:border-[#5B21B6] [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer" />
+                </div>
+                <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" />
+                </svg>
+                <div class="relative">
+                  <svg class="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                  </svg>
+                  <input type="date"
+                         x-model="reportFilter.end_date"
+                         @input="reportActivePreset = ''"
+                         class="w-full pl-8 pr-2 py-2 border border-[#E2E8F0] rounded-xl text-[11px] tabular-nums text-[#1E293B] bg-white focus:outline-none focus:border-[#5B21B6] [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer" />
+                </div>
+              </div>
+
+              <!-- Tombol Utama Ungu Terapkan Filter -->
+              <button type="button"
+                      @click="loadReport"
+                      class="w-full py-2.5 bg-[#5B21B6] hover:bg-[#4C1D95] text-white font-semibold rounded-xl text-xs transition">
+                Terapkan Filter
+              </button>
+
+              <!-- Dua Tombol Outline Netral untuk Ekspor -->
+              <div x-show="reportData" class="grid grid-cols-2 gap-2">
+                <button type="button"
+                        @click="downloadReportPDF()"
+                        class="flex items-center justify-center gap-1.5 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition">
+                  <svg class="w-3.5 h-3.5 text-slate-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 11v6m0 0l-2.5-2.5M12 17l2.5-2.5" />
+                  </svg>
+                  <span>Download PDF</span>
+                </button>
+                <button type="button"
+                        @click="exportReportExcel()"
+                        class="flex items-center justify-center gap-1.5 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition">
+                  <svg class="w-3.5 h-3.5 text-slate-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7m0 10a2 2 0 002 2h2a2 2 0 002-2V7a2 2 0 00-2-2h-2a2 2 0 00-2 2" />
+                  </svg>
+                  <span>Export Excel</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 3. Sub-tab Internal -->
+            <template x-if="reportData">
+              <div class="space-y-3.5">
+                <div class="grid grid-cols-3 gap-1 bg-white border border-[#E2E8F0] rounded-2xl p-1">
+                  <button type="button"
+                          @click="reportSubTab = 'summary'; $nextTick(() => renderReportCharts())"
+                          :class="reportSubTab === 'summary' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-600 hover:bg-slate-50 font-medium'"
+                          class="py-2 rounded-xl text-[11px] transition">
+                    Ringkasan
+                  </button>
+                  <button type="button"
+                          @click="reportSubTab = 'pl_cash'"
+                          :class="reportSubTab === 'pl_cash' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-600 hover:bg-slate-50 font-medium'"
+                          class="py-2 rounded-xl text-[11px] transition">
+                    Laba Rugi &amp; Kas
+                  </button>
+                  <button type="button"
+                          @click="reportSubTab = 'expenses'"
+                          :class="reportSubTab === 'expenses' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-600 hover:bg-slate-50 font-medium'"
+                          class="py-2 rounded-xl text-[11px] transition">
+                    Rincian Biaya
+                  </button>
+                </div>
+
+                <!-- 4. Kartu Metrik Utama (KPI) -->
+                <div class="grid grid-cols-2 gap-3">
+                  <!-- KPI Omzet -->
+                  <div class="bg-white border border-[#E2E8F0] rounded-2xl p-3.5 space-y-2">
+                    <p class="text-[11px] font-medium text-slate-500">Omzet (Pendapatan)</p>
+                    <p class="text-base font-extrabold text-[#1E293B] tabular-nums tracking-tight"
+                       x-text="formatRupiahSigned(reportData.summary.gross_revenue)"></p>
+                    <div class="flex items-center justify-between gap-1">
+                      <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold tabular-nums"
+                            :class="getReportGrowthBadge(reportData.summary.gross_revenue, reportData.summary.prev_revenue).cls"
+                            x-text="getReportGrowthBadge(reportData.summary.gross_revenue, reportData.summary.prev_revenue).text"></span>
+                      <span class="text-[10px] text-slate-400 tabular-nums"
+                            x-text="`${reportData.summary.total_orders || 0} nota`"></span>
+                    </div>
+                  </div>
+
+                  <!-- KPI Laba Bersih Usaha -->
+                  <div class="bg-white border border-[#E2E8F0] rounded-2xl p-3.5 space-y-2">
+                    <p class="text-[11px] font-medium text-slate-500">Laba Bersih Usaha</p>
+                    <p class="text-base font-extrabold tabular-nums tracking-tight"
+                       :class="Number(reportData.summary.net_profit) < 0 ? 'text-[#DC2626]' : 'text-[#0D9488]'"
+                       x-text="formatRupiahSigned(reportData.summary.net_profit)"></p>
+                    <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold tabular-nums"
+                          :class="getReportGrowthBadge(reportData.summary.net_profit, reportData.summary.prev_net_profit).cls"
+                          x-text="getReportGrowthBadge(reportData.summary.net_profit, reportData.summary.prev_net_profit).text"></span>
+                  </div>
+                </div>
+
+                <!-- SUB-TAB 1: RINGKASAN & GRAFIK -->
+                <div x-show="reportSubTab === 'summary'" class="space-y-3.5">
+                  <!-- Grafik Donat Alokasi Biaya (Total di Tengah + Persentase di Legenda) -->
+                  <div class="bg-white border border-[#E2E8F0] rounded-2xl p-4 space-y-3">
                     <div>
-                      <h3 class="text-xs lg:text-sm font-bold text-slate-800">Grafik Tren Pendapatan vs Pengeluaran</h3>
-                      <p class="text-[11px] text-slate-400">Perbandingan arus omzet dan beban operasional</p>
-                    </div>
-                    <div class="flex bg-slate-100 p-0.5 rounded-xl text-[11px]">
-                      <button @click="reportTrendMode = 'daily'; renderReportCharts()"
-                              :class="reportTrendMode === 'daily' ? 'bg-white text-[#5B21B6] font-bold shadow-xs' : 'text-slate-600'"
-                              class="px-2.5 py-1 rounded-lg transition">Harian</button>
-                      <button @click="reportTrendMode = 'weekly'; renderReportCharts()"
-                              :class="reportTrendMode === 'weekly' ? 'bg-white text-[#5B21B6] font-bold shadow-xs' : 'text-slate-600'"
-                              class="px-2.5 py-1 rounded-lg transition">Mingguan</button>
-                      <button @click="reportTrendMode = 'monthly'; renderReportCharts()"
-                              :class="reportTrendMode === 'monthly' ? 'bg-white text-[#5B21B6] font-bold shadow-xs' : 'text-slate-600'"
-                              class="px-2.5 py-1 rounded-lg transition">Bulanan</button>
-                    </div>
-                  </div>
-                  <div class="relative h-64 w-full">
-                    <canvas id="reportTrendChart"></canvas>
-                  </div>
-                </div>
-
-                <!-- Pie Chart Alokasi Biaya Operasional -->
-                <div class="bg-white p-4 lg:p-5 rounded-2xl border border-slate-200/80 lg:col-span-4 space-y-3">
-                  <div>
-                    <h3 class="text-xs lg:text-sm font-bold text-slate-800">Alokasi Biaya Operasional</h3>
-                    <p class="text-[11px] text-slate-400">Proporsi pengeluaran berdasarkan pos beban</p>
-                  </div>
-                  <div class="relative h-64 w-full">
-                    <canvas id="reportExpensePieChart"></canvas>
-                  </div>
-                </div>
-              </div>
-
-              <!-- 3. LAPORAN LABA RUGI & LAPORAN ARUS KAS -->
-              <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
-                <!-- Laporan Laba Rugi (Income Statement) -->
-                <div class="bg-white p-4 lg:p-5 rounded-2xl border border-slate-200/80 lg:col-span-6 space-y-3">
-                  <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
-                    <h3 class="text-xs lg:text-sm font-bold text-slate-900">Laporan Laba Rugi</h3>
-                    <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-[#EDE9FE] text-[#5B21B6]">Akrual Usaha</span>
-                  </div>
-
-                  <div class="space-y-1.5 text-xs">
-                    <p class="font-bold text-slate-700">Pendapatan Usaha</p>
-                    <div class="flex justify-between py-1 pl-3 text-slate-600">
-                      <span>Pendapatan Layanan Kiloan</span>
-                      <span class="font-semibold text-slate-900" x-text="'Rp ' + formatNum(reportData.income_statement?.revenue_by_category?.Kiloan)"></span>
-                    </div>
-                    <div class="flex justify-between py-1 pl-3 text-slate-600">
-                      <span>Pendapatan Layanan Satuan</span>
-                      <span class="font-semibold text-slate-900" x-text="'Rp ' + formatNum(reportData.income_statement?.revenue_by_category?.Satuan)"></span>
-                    </div>
-                    <div class="flex justify-between py-1 pl-3 text-slate-600">
-                      <span>Pendapatan Layanan Express</span>
-                      <span class="font-semibold text-slate-900" x-text="'Rp ' + formatNum(reportData.income_statement?.revenue_by_category?.Express)"></span>
-                    </div>
-                    <div x-show="(reportData.income_statement?.revenue_by_category?.Lainnya || 0) > 0"
-                         class="flex justify-between py-1 pl-3 text-slate-600">
-                      <span>Pendapatan Layanan Lainnya</span>
-                      <span class="font-semibold text-slate-900" x-text="'Rp ' + formatNum(reportData.income_statement?.revenue_by_category?.Lainnya)"></span>
-                    </div>
-                    <div x-show="(reportData.summary.total_discount || 0) > 0"
-                         class="flex justify-between py-1 pl-3 text-amber-700">
-                      <span>Potongan Diskon Pelanggan</span>
-                      <span class="font-semibold" x-text="'- Rp ' + formatNum(reportData.summary.total_discount)"></span>
-                    </div>
-                    <div class="flex justify-between py-1.5 px-2.5 bg-slate-50 rounded-lg font-bold text-slate-900">
-                      <span>Total Pendapatan Bersih</span>
-                      <span x-text="'Rp ' + formatNum(reportData.summary.gross_revenue)"></span>
+                      <h3 class="text-xs font-bold text-[#1E293B]">Alokasi Biaya Operasional</h3>
+                      <p class="text-[11px] text-slate-500">Proporsi beban dari satu sumber kategori</p>
                     </div>
 
-                    <p class="font-bold text-slate-700 pt-2">Beban Operasional</p>
-                    <template x-for="(val, label) in (reportData.income_statement?.opex_buckets || {})" :key="label">
-                      <div class="flex justify-between py-1 pl-3 text-slate-600">
-                        <span x-text="label"></span>
-                        <span class="font-semibold text-rose-600" x-text="'Rp ' + formatNum(val)"></span>
+                    <div class="relative h-48 w-full flex items-center justify-center">
+                      <canvas id="reportExpensePieChart"></canvas>
+                      <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                        <span class="text-[10px] font-medium text-slate-400">Total Biaya</span>
+                        <span class="text-sm font-extrabold text-[#1E293B] tabular-nums"
+                              x-text="formatShortRupiah(reportData.summary.total_expenses)"></span>
                       </div>
-                    </template>
-                    <div class="flex justify-between py-1.5 px-2.5 bg-rose-50/70 rounded-lg font-bold text-rose-700">
-                      <span>Total Beban Operasional</span>
-                      <span x-text="'(Rp ' + formatNum(reportData.summary.total_expenses) + ')'"></span>
                     </div>
 
-                    <div class="flex justify-between py-2.5 px-3 bg-[#EDE9FE] border border-[#DDD6FE] rounded-xl font-extrabold text-sm text-[#5B21B6] mt-2">
-                      <span>Laba / Rugi Bersih</span>
-                      <span :class="reportData.summary.net_profit >= 0 ? 'text-[#0D9488]' : 'text-rose-600'"
-                            x-text="'Rp ' + formatNum(reportData.summary.net_profit)"></span>
+                    <div class="space-y-2 pt-1 border-t border-[#E2E8F0]">
+                      <template x-for="item in getReportOpexEntries()" :key="item.label">
+                        <div class="flex items-center justify-between gap-2 text-xs">
+                          <div class="flex items-center gap-2 min-w-0">
+                            <span class="w-2.5 h-2.5 rounded-full shrink-0" :style="`background-color: ${item.color}`"></span>
+                            <span class="text-[#1E293B] font-medium truncate" x-text="item.label"></span>
+                          </div>
+                          <div class="flex items-center gap-2 shrink-0 tabular-nums">
+                            <span class="font-semibold text-[#1E293B]" x-text="formatRupiahSigned(item.amount)"></span>
+                            <span class="w-11 text-right text-[11px] text-slate-500" x-text="item.pctLabel"></span>
+                          </div>
+                        </div>
+                      </template>
+                    </div>
+                  </div>
+
+                  <!-- Grafik Batang Tren (Legenda di Bawah Area Grafik) -->
+                  <div class="bg-white border border-[#E2E8F0] rounded-2xl p-4 space-y-3">
+                    <div class="flex items-center justify-between gap-2">
+                      <div>
+                        <h3 class="text-xs font-bold text-[#1E293B]">Tren Omzet vs Biaya</h3>
+                        <p class="text-[11px] text-slate-500">Arus pendapatan &amp; beban operasional</p>
+                      </div>
+                      <div class="flex bg-[#F8FAFC] border border-[#E2E8F0] p-0.5 rounded-xl text-[10px]">
+                        <button type="button"
+                                @click="reportTrendMode = 'daily'; renderReportCharts()"
+                                :class="reportTrendMode === 'daily' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-600'"
+                                class="px-2 py-1 rounded-lg transition">Harian</button>
+                        <button type="button"
+                                @click="reportTrendMode = 'weekly'; renderReportCharts()"
+                                :class="reportTrendMode === 'weekly' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-600'"
+                                class="px-2 py-1 rounded-lg transition">Mingguan</button>
+                        <button type="button"
+                                @click="reportTrendMode = 'monthly'; renderReportCharts()"
+                                :class="reportTrendMode === 'monthly' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-600'"
+                                class="px-2 py-1 rounded-lg transition">Bulanan</button>
+                      </div>
+                    </div>
+                    <div class="relative h-56 w-full">
+                      <canvas id="reportTrendChart"></canvas>
                     </div>
                   </div>
                 </div>
 
-                <!-- Laporan Arus Kas (Cash Flow) & Rincian Pengeluaran -->
-                <div class="space-y-4 lg:col-span-6">
-                  <div class="bg-white p-4 lg:p-5 rounded-2xl border border-slate-200/80 space-y-3">
-                    <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
-                      <h3 class="text-xs lg:text-sm font-bold text-slate-900">Laporan Arus Kas</h3>
-                      <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-teal-50 text-[#0D9488]">Posisi Kas Riil</span>
+                <!-- SUB-TAB 2: LABA RUGI & ARUS KAS -->
+                <div x-show="reportSubTab === 'pl_cash'" class="space-y-3.5">
+                  <!-- Laporan Laba Rugi (Akrual Usaha) -->
+                  <div class="bg-white border border-[#E2E8F0] rounded-2xl p-4 space-y-3">
+                    <div class="flex items-center justify-between border-b border-[#E2E8F0] pb-2.5">
+                      <h3 class="text-xs font-bold text-[#1E293B]">Laba Rugi (Akrual Usaha)</h3>
+                      <span class="text-[10px] font-semibold px-2 py-0.5 rounded bg-[#EDE9FE] text-[#5B21B6]">Akrual</span>
+                    </div>
+
+                    <div class="space-y-1.5 text-xs">
+                      <div class="flex justify-between font-bold text-[#1E293B] pb-1">
+                        <span>Total Pendapatan</span>
+                        <span class="tabular-nums" x-text="formatRupiahSigned(reportData.summary.gross_revenue)"></span>
+                      </div>
+
+                      <div class="flex justify-between pl-2.5 text-slate-600">
+                        <span>Pendapatan Layanan Kiloan</span>
+                        <span class="tabular-nums text-[#1E293B]" x-text="formatRupiahSigned(reportData.income_statement?.revenue_by_category?.Kiloan)"></span>
+                      </div>
+                      <div class="flex justify-between pl-2.5 text-slate-600">
+                        <span>Pendapatan Layanan Satuan</span>
+                        <span class="tabular-nums text-[#1E293B]" x-text="formatRupiahSigned(reportData.income_statement?.revenue_by_category?.Satuan)"></span>
+                      </div>
+                      <div class="flex justify-between pl-2.5 text-slate-600">
+                        <span>Pendapatan Layanan Express</span>
+                        <span class="tabular-nums text-[#1E293B]" x-text="formatRupiahSigned(reportData.income_statement?.revenue_by_category?.Express)"></span>
+                      </div>
+                      <div x-show="(reportData.income_statement?.revenue_by_category?.Lainnya || 0) > 0"
+                           class="flex justify-between pl-2.5 text-slate-600">
+                        <span>Pendapatan Layanan Lainnya</span>
+                        <span class="tabular-nums text-[#1E293B]" x-text="formatRupiahSigned(reportData.income_statement?.revenue_by_category?.Lainnya)"></span>
+                      </div>
+                      <div class="flex justify-between pl-2.5 text-slate-600">
+                        <span>Diskon Pelanggan</span>
+                        <span class="tabular-nums text-[#1E293B]" x-text="`- Rp ${formatNum(Math.abs(Number(reportData.summary.total_discount) || 0))}`"></span>
+                      </div>
+
+                      <div class="flex justify-between pt-2.5 border-t border-slate-100 font-semibold text-[#1E293B]">
+                        <span>Total Biaya Operasional</span>
+                        <span class="tabular-nums" x-text="formatRupiahSigned(reportData.summary.total_expenses)"></span>
+                      </div>
+                      <template x-for="item in getReportOpexEntries()" :key="item.label">
+                        <div class="flex justify-between pl-2.5 text-[#1E293B]">
+                          <span class="truncate pr-2" x-text="item.label"></span>
+                          <span class="tabular-nums shrink-0" x-text="formatRupiahSigned(item.amount)"></span>
+                        </div>
+                      </template>
+
+                      <div class="flex justify-between items-center mt-2.5 px-3 py-2.5 rounded-xl font-bold"
+                           :class="Number(reportData.summary.net_profit) < 0 ? 'bg-red-50 text-[#DC2626]' : 'bg-teal-50 text-[#0D9488]'">
+                        <span class="text-[#1E293B]">Laba / Rugi Bersih</span>
+                        <span class="tabular-nums" x-text="formatRupiahSigned(reportData.summary.net_profit)"></span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Laporan Arus Kas (Posisi Kas Riil) -->
+                  <div class="bg-white border border-[#E2E8F0] rounded-2xl p-4 space-y-3">
+                    <div class="flex items-center justify-between border-b border-[#E2E8F0] pb-2.5">
+                      <h3 class="text-xs font-bold text-[#1E293B]">Laporan Arus Kas (Posisi Kas Riil)</h3>
+                      <span class="text-[10px] font-semibold px-2 py-0.5 rounded bg-teal-50 text-[#0D9488]">Kas Riil</span>
                     </div>
 
                     <div class="grid grid-cols-2 gap-2.5">
-                      <div class="p-3 rounded-xl bg-amber-50/70 border border-amber-200/70">
-                        <p class="text-[11px] font-semibold text-amber-800">Kas Fisik di Laci</p>
-                        <p class="text-sm lg:text-base font-extrabold text-slate-900 mt-1"
-                           x-text="'Rp ' + formatNum(reportData.cash_flow?.cash_on_hand)"></p>
-                        <p class="text-[10px] text-slate-500 mt-0.5">Pembayaran Tunai</p>
+                      <div class="p-2.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                        <p class="text-[10px] font-medium text-slate-500">Kas Fisik di Laci</p>
+                        <p class="text-xs font-bold text-[#1E293B] tabular-nums mt-0.5"
+                           x-text="formatRupiahSigned(reportData.cash_flow?.cash_on_hand)"></p>
                       </div>
-                      <div class="p-3 rounded-xl bg-teal-50/70 border border-teal-200/70">
-                        <p class="text-[11px] font-semibold text-[#0D9488]">Dana Digital / Bank</p>
-                        <p class="text-sm lg:text-base font-extrabold text-slate-900 mt-1"
-                           x-text="'Rp ' + formatNum(reportData.cash_flow?.cash_in_bank)"></p>
-                        <p class="text-[10px] text-slate-500 mt-0.5">QRIS, Transfer &amp; Gateway</p>
+                      <div class="p-2.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                        <p class="text-[10px] font-medium text-slate-500">Dana Digital / Bank</p>
+                        <p class="text-xs font-bold text-[#1E293B] tabular-nums mt-0.5"
+                           x-text="formatRupiahSigned(reportData.cash_flow?.cash_in_bank)"></p>
                       </div>
                     </div>
 
-                    <div class="space-y-1.5 text-xs pt-1">
-                      <div class="flex justify-between py-1 text-slate-600">
-                        <span>Total Kas Masuk (Laci + Digital)</span>
-                        <span class="font-bold text-[#0D9488]" x-text="'Rp ' + formatNum(reportData.cash_flow?.total_cash_in)"></span>
+                    <div class="space-y-1.5 text-xs">
+                      <div class="flex justify-between py-1 text-[#1E293B]">
+                        <span>Total Kas Masuk</span>
+                        <span class="font-semibold tabular-nums text-[#0D9488]" x-text="formatRupiahSigned(reportData.cash_flow?.total_cash_in)"></span>
                       </div>
-                      <div class="flex justify-between py-1 text-slate-600">
-                        <span>Piutang Pelanggan Belum Lunas</span>
-                        <span class="font-semibold text-amber-600" x-text="'Rp ' + formatNum(reportData.summary.receivables)"></span>
+
+                      <!-- Baris Interaktif Piutang Pelanggan Belum Lunas -->
+                      <button type="button"
+                              @click="showReceivablesModal = true"
+                              class="w-full flex items-center justify-between py-2 px-2.5 -mx-0.5 rounded-xl bg-[#F8FAFC] hover:bg-[#EDE9FE] border border-[#E2E8F0] transition text-left">
+                        <div class="min-w-0 pr-2">
+                          <span class="font-semibold text-[#5B21B6]">Piutang Pelanggan Belum Lunas</span>
+                          <span class="block text-[10px] text-slate-500"
+                                x-text="`${getUnpaidOrdersForReport().length} nota • Ketuk untuk rincian`"></span>
+                        </div>
+                        <div class="flex items-center gap-1 shrink-0">
+                          <span class="font-bold text-[#1E293B] tabular-nums"
+                                x-text="formatRupiahSigned(reportData.summary.receivables)"></span>
+                          <svg class="w-3.5 h-3.5 text-[#5B21B6]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+                          </svg>
+                        </div>
+                      </button>
+
+                      <div class="flex justify-between py-1 text-[#1E293B]">
+                        <span>Total Kas Keluar</span>
+                        <span class="font-semibold tabular-nums text-[#1E293B]"
+                              x-text="formatRupiahSigned(reportData.cash_flow?.total_cash_out)"></span>
                       </div>
-                      <div class="flex justify-between py-1 text-slate-600">
-                        <span>Total Kas Keluar Operasional</span>
-                        <span class="font-semibold text-rose-600" x-text="'- Rp ' + formatNum(reportData.cash_flow?.total_cash_out)"></span>
-                      </div>
-                      <div class="flex justify-between py-2 px-3 bg-teal-50 border border-teal-200 rounded-xl font-extrabold text-slate-900">
-                        <span>Saldo Arus Kas Bersih</span>
-                        <span class="text-[#0D9488]" x-text="'Rp ' + formatNum(reportData.cash_flow?.net_cash_flow)"></span>
+
+                      <div class="flex justify-between items-center mt-2 px-3 py-2.5 rounded-xl font-bold"
+                           :class="Number(reportData.cash_flow?.net_cash_flow) < 0 ? 'bg-red-50 text-[#DC2626]' : 'bg-teal-50 text-[#0D9488]'">
+                        <span class="text-[#1E293B]">Net Arus Kas</span>
+                        <span class="tabular-nums" x-text="formatRupiahSigned(reportData.cash_flow?.net_cash_flow)"></span>
                       </div>
                     </div>
                   </div>
+                </div>
 
-                  <!-- Rincian Transaksi Pengeluaran -->
-                  <div class="bg-white p-4 lg:p-5 rounded-2xl border border-slate-200/80 space-y-2.5">
+                <!-- SUB-TAB 3: RINCIAN BIAYA -->
+                <div x-show="reportSubTab === 'expenses'" class="space-y-3.5">
+                  <!-- Ringkasan Pos Biaya (Master Kategori Sinkron) -->
+                  <div class="bg-white border border-[#E2E8F0] rounded-2xl p-4 space-y-3">
                     <div class="flex items-center justify-between">
-                      <h3 class="text-xs font-bold text-slate-800">Rincian Pengeluaran Periode Ini</h3>
-                      <span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#EDE9FE] text-[#5B21B6]"
-                            x-text="(reportData.expense_items || []).length + ' item'"></span>
+                      <h3 class="text-xs font-bold text-[#1E293B]">Ringkasan per Kategori</h3>
+                      <span class="text-xs font-bold text-[#1E293B] tabular-nums"
+                            x-text="formatRupiahSigned(reportData.summary.total_expenses)"></span>
+                    </div>
+                    <div class="space-y-2.5">
+                      <template x-for="item in getReportOpexEntries()" :key="item.label">
+                        <div class="space-y-1">
+                          <div class="flex justify-between text-xs">
+                            <span class="font-medium text-[#1E293B]" x-text="item.label"></span>
+                            <span class="tabular-nums text-[#1E293B]">
+                              <span class="font-semibold" x-text="formatRupiahSigned(item.amount)"></span>
+                              <span class="text-[11px] text-slate-500 ml-1" x-text="`(${item.pctLabel})`"></span>
+                            </span>
+                          </div>
+                          <div class="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                            <div class="h-full rounded-full" :style="`width: ${item.pct}%; background-color: ${item.color}`"></div>
+                          </div>
+                        </div>
+                      </template>
+                    </div>
+                  </div>
+
+                  <!-- Daftar Transaksi Pengeluaran -->
+                  <div class="bg-white border border-[#E2E8F0] rounded-2xl p-4 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                      <h3 class="text-xs font-bold text-[#1E293B]">Rincian Pengeluaran Periode Ini</h3>
+                      <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#EDE9FE] text-[#5B21B6] tabular-nums"
+                            x-text="`${(reportData.expense_items || []).length} item`"></span>
                     </div>
 
                     <div x-show="!reportData.expense_items || reportData.expense_items.length === 0"
-                         class="text-xs text-slate-400 py-4 text-center bg-slate-50 rounded-xl">
+                         class="text-xs text-slate-400 py-5 text-center bg-[#F8FAFC] rounded-xl border border-[#E2E8F0]">
                       Tidak ada catatan pengeluaran pada periode ini.
                     </div>
 
-                    <div class="divide-y divide-slate-100 max-h-60 overflow-y-auto">
+                    <div class="divide-y divide-[#E2E8F0]">
                       <template x-for="exp in (reportData.expense_items || [])" :key="exp.expense_id">
-                        <div class="py-2 flex items-start justify-between gap-2">
+                        <div class="py-2.5 flex items-start justify-between gap-2">
                           <div class="min-w-0">
-                            <span class="inline-block text-[10px] font-semibold px-2 py-0.5 rounded bg-[#F3E8FF] text-[#6D28D9] mb-0.5"
+                            <span class="inline-block text-[10px] font-semibold px-2 py-0.5 rounded bg-[#EDE9FE] text-[#5B21B6] mb-1"
                                   x-text="exp.category"></span>
-                            <p class="text-xs font-semibold text-slate-800 break-words" x-text="exp.description"></p>
+                            <p class="text-xs font-semibold text-[#1E293B] break-words" x-text="exp.description"></p>
                             <p class="text-[10px] text-slate-400" x-text="formatDate(exp.created_at)"></p>
                           </div>
-                          <span class="shrink-0 text-xs font-bold text-rose-600"
-                                x-text="'- Rp ' + formatNum(exp.amount)"></span>
+                          <span class="shrink-0 text-xs font-bold text-[#1E293B] tabular-nums"
+                                x-text="formatRupiahSigned(-Math.abs(Number(exp.amount) || 0))"></span>
                         </div>
                       </template>
                     </div>
                   </div>
                 </div>
               </div>
+            </template>
+
+            <!-- Kondisi Kosong Sebelum Data Dimuat -->
+            <div x-show="!reportData"
+                 class="bg-white border border-[#E2E8F0] rounded-2xl p-6 text-center text-xs text-slate-500">
+              Pilih rentang tanggal lalu tekan <span class="font-semibold text-[#5B21B6]">Terapkan Filter</span> untuk memuat laporan keuangan.
             </div>
-          </template>
+          </div>
+
+          <!-- Modal Daftar Nota Piutang Belum Lunas -->
+          <div x-show="showReceivablesModal"
+               x-cloak
+               @click.self="showReceivablesModal = false"
+               class="fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div class="w-full max-w-md bg-white rounded-t-2xl sm:rounded-2xl border border-[#E2E8F0] max-h-[80vh] flex flex-col">
+              <div class="px-4 py-3 border-b border-[#E2E8F0] flex items-center justify-between">
+                <div>
+                  <h4 class="text-sm font-bold text-[#1E293B]">Piutang Pelanggan Belum Lunas</h4>
+                  <p class="text-[11px] text-slate-500 tabular-nums"
+                     x-text="`Total: ${formatRupiahSigned(reportData?.summary?.receivables)}`"></p>
+                </div>
+                <button type="button"
+                        @click="showReceivablesModal = false"
+                        class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100">
+                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+              <div class="p-4 overflow-y-auto space-y-2.5">
+                <div x-show="getUnpaidOrdersForReport().length === 0"
+                     class="text-xs text-slate-500 text-center py-6 bg-[#F8FAFC] rounded-xl">
+                  Tidak ada nota belum lunas yang tercatat di data saat ini.
+                </div>
+                <template x-for="ord in getUnpaidOrdersForReport()" :key="ord.order_id">
+                  <div class="p-3 rounded-xl border border-[#E2E8F0] flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                      <p class="text-xs font-bold text-[#1E293B] truncate" x-text="ord.customer_name || ord.order_id"></p>
+                      <p class="text-[10px] text-slate-500 tabular-nums"
+                         x-text="`${ord.order_id} • ${ord.payment_status}`"></p>
+                    </div>
+                    <div class="text-right shrink-0 tabular-nums">
+                      <p class="text-[10px] text-slate-400">Sisa tagihan</p>
+                      <p class="text-xs font-bold text-[#1E293B]"
+                         x-text="formatRupiahSigned(Math.max(0, (Number(ord.grand_total) || 0) - (Number(ord.paid_amount) || 0)))"></p>
+                    </div>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </div>
         </main>
+        
         <!-- ===================================================== -->
         <!-- TAB E: KELOLA OUTLET (KHUSUS OWNER)                   -->
         <!-- ===================================================== -->
@@ -2151,37 +2339,48 @@
     </div>
 
     <!-- NAVIGASI BAWAH MOBILE -->
-    <nav class="lg:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 z-30 max-w-lg mx-auto">
-      <div class="flex justify-around py-1.5 px-1">
-        <button @click="view = 'pos'"
-                :class="view === 'pos' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-400'"
-                class="flex flex-col items-center text-[11px] px-3 py-1 rounded-xl transition">
-          <span class="text-base">➕</span>
-          <span>Kasir</span>
-        </button>
-        <button @click="view = 'orders'"
-                :class="view === 'orders' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-400'"
-                class="flex flex-col items-center text-[11px] px-3 py-1 rounded-xl transition">
-          <span class="text-base">🧺</span>
-          <span>Antrean</span>
-        </button>
-        <button @click="view = 'expenses'"
-                :class="view === 'expenses' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-400'"
-                class="flex flex-col items-center text-[11px] px-3 py-1 rounded-xl transition">
-          <span class="text-base">💸</span>
-          <span>Biaya</span>
-        </button>
-        <button x-show="user?.role === 'OWNER'" @click="view = 'report'; loadReport()"
-                :class="view === 'report' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-400'"
-                class="flex flex-col items-center text-[11px] px-3 py-1 rounded-xl transition">
-          <span class="text-base">📊</span>
-          <span>Laporan</span>
-        </button>
-        <button x-show="user?.role === 'OWNER'" @click="view = 'admin'; if(adminTab === 'users') loadStaffUsers()"
-                :class="view === 'admin' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-400'"
-                class="flex flex-col items-center text-[11px] px-3 py-1 rounded-xl transition">
-          <span class="text-base">⚙️</span>
-          <span>Kelola</span>
+    <nav class="fixed bottom-0 inset-x-0 z-40 bg-white border-t border-[#E2E8F0]">
+        <div class="max-w-md mx-auto grid grid-cols-5 px-2 py-1.5">
+          <button type="button" @click="view = 'pos'"
+                  class="flex flex-col items-center gap-0.5 py-1 rounded-xl text-[10px] font-medium transition"
+                  :class="view === 'pos' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-500'">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M5 10V7a2 2 0 012-2h10a2 2 0 012 2v3M5 10v8a2 2 0 002 2h10a2 2 0 002-2v-8M9 14h6" />
+            </svg>
+            <span>Kasir</span>
+          </button>
+          <button type="button" @click="view = 'orders'"
+                  class="flex flex-col items-center gap-0.5 py-1 rounded-xl text-[10px] font-medium transition"
+                  :class="view === 'orders' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-500'">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 7h6m-6 4h4" />
+            </svg>
+            <span>Antrean</span>
+          </button>
+          <button type="button" @click="view = 'expenses'"
+                  class="flex flex-col items-center gap-0.5 py-1 rounded-xl text-[10px] font-medium transition"
+                  :class="view === 'expenses' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-500'">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
+            </svg>
+            <span>Biaya</span>
+          </button>
+          <button type="button" @click="view = 'report'; loadReport()"
+                  class="flex flex-col items-center gap-0.5 py-1 rounded-xl text-[10px] font-medium transition"
+                  :class="view === 'report' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-500'">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+            </svg>
+            <span>Laporan</span>
+          </button>
+        <button type="button" @click="view = 'manage'"
+                class="flex flex-col items-center gap-0.5 py-1 rounded-xl text-[10px] font-medium transition"
+                :class="view === 'admin' ? 'bg-[#EDE9FE] text-[#5B21B6] font-bold' : 'text-slate-500'">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+          </svg>
+            <span>Kelola</span>
         </button>
       </div>
     </nav>
