@@ -1,4 +1,4 @@
-const CACHE_NAME = 'laundrypos-offline-v14';
+const CACHE_NAME = 'laundrypos-offline-v15';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -10,7 +10,8 @@ const APP_SHELL_ASSETS = [
   '/assets/favicon-16.png',
   '/assets/apple-touch-icon.png',
   '/assets/icon-192.png',
-  '/assets/icon-512.png'
+  '/assets/icon-512.png',
+  '/assets/logo-header.png'
 ];
 
 const EXTERNAL_CDN_ASSETS = [
