@@ -1,3 +1,5 @@
+let _reportTrendChart = null;
+let _reportExpensePieChart = null;
 const DEFAULT_API_URL = window.location.origin;
 
 function laundryApp() {
