@@ -136,6 +136,11 @@ function laundryApp() {
     reportActivePreset: 'this_month',
     trendChartInstance: null,
     expenseChartInstance: null,
+    deferredInstallPrompt: null,
+    showInstallBanner: false,
+    showInstallGuide: false,
+    isStandaloneApp: false,
+    isInAppBrowser: false,
 
     // State Kelola (Owner)
     adminTab: 'services',
@@ -258,6 +263,7 @@ function laundryApp() {
           this.refreshAccessibleTenants();
         }
       }
+      this.initInstallPrompt();
     },
 
     notify(msg, type = 'success') {
@@ -1728,6 +1734,58 @@ function laundryApp() {
       } finally {
         this.loading = false;
       }
+    },
+
+    initInstallPrompt() {
+      this.isStandaloneApp =
+        window.matchMedia('(display-mode: standalone)').matches ||
+        window.navigator.standalone === true;
+    
+      const ua = navigator.userAgent || '';
+      this.isInAppBrowser = /FBAN|FBAV|Instagram|WhatsApp|Line|MicroMessenger|; wv\)/i.test(ua);
+    
+      const dismissed = localStorage.getItem('loundra_hide_install_banner') === '1';
+      if (!this.isStandaloneApp && !dismissed) {
+        this.showInstallBanner = true;
+      }
+    
+      window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        this.deferredInstallPrompt = e;
+        if (!this.isStandaloneApp && localStorage.getItem('loundra_hide_install_banner') !== '1') {
+          this.showInstallBanner = true;
+        }
+      });
+    
+      window.addEventListener('appinstalled', () => {
+        this.deferredInstallPrompt = null;
+        this.isStandaloneApp = true;
+        this.showInstallBanner = false;
+        this.showInstallGuide = false;
+        localStorage.setItem('loundra_hide_install_banner', '1');
+      });
+    },
+    
+    async triggerInstallApp() {
+      if (!this.deferredInstallPrompt) {
+        this.showInstallGuide = true;
+        return;
+      }
+      this.deferredInstallPrompt.prompt();
+      const { outcome } = await this.deferredInstallPrompt.userChoice;
+      this.deferredInstallPrompt = null;
+      if (outcome === 'accepted') {
+        this.showInstallBanner = false;
+        this.showInstallGuide = false;
+        localStorage.setItem('loundra_hide_install_banner', '1');
+      } else {
+        this.showInstallGuide = true;
+      }
+    },
+    
+    dismissInstallBanner() {
+      this.showInstallBanner = false;
+      localStorage.setItem('loundra_hide_install_banner', '1');
     },
 
     getAggregatedTrend() {
