@@ -1,10 +1,16 @@
-const CACHE_NAME = 'laundrypos-offline-v13';
+const CACHE_NAME = 'laundrypos-offline-v14';
 
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './app.js',
   './manifest.json'
+  '/assets/logo-loundra.png',
+  '/assets/favicon-32.png',
+  '/assets/favicon-16.png',
+  '/assets/apple-touch-icon.png',
+  '/assets/icon-192.png',
+  '/assets/icon-512.png'
 ];
 
 const EXTERNAL_CDN_ASSETS = [
