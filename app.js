@@ -57,18 +57,27 @@ function laundryApp() {
     },
 
     // State Antrean & Modal Update
+    payModal: {
+    open: false,
+    order: null,
+    amount: '',
+    payment_method: 'TUNAI'
+    },
     orderFilter: 'ALL',
     orderSearch: '',
     editModal: {
       open: false,
       order: null,
-      laundry_status: '',
+      laundry_status: 'ANTRI',
       rack_number: '',
       paid_amount: 0,
-      payment_method: 'TUNAI',
+      payment_method: 'BELUM_BAYAR',
+      original_paid: 0,
+      original_method: 'BELUM_BAYAR',
+      correction_reason: '',
       notes: ''
     },
-
+    
     // Modal Struk (Preview + RawBT + WA)
     receiptModal: {
       open: false,
@@ -1249,48 +1258,212 @@ function laundryApp() {
       }
     },
 
-    openEditOrder(order) {
-      this.editModal = {
-        open: true,
-        order,
-        laundry_status: order.laundry_status,
-        rack_number: order.rack_number || '',
-        paid_amount: Number(order.paid_amount) || 0,
-        payment_method: order.payment_method || 'TUNAI',
-        notes: order.notes || ''
-      };
+    orderRemaining(order) {
+      if (!order) return 0;
+      const total = Number(order.grand_total) || 0;
+      const paid = Number(order.paid_amount) || 0;
+      return Math.max(0, total - paid);
     },
-
-    async saveOrderUpdate() {
-      const patchPayload = {
-        order_id: this.editModal.order.order_id,
-        laundry_status: this.editModal.laundry_status,
-        rack_number: this.editModal.rack_number,
-        paid_amount: Number(this.editModal.paid_amount),
-        payment_method: this.editModal.payment_method,
-        notes: this.editModal.notes
-      };
-
-      if (!navigator.onLine || String(patchPayload.order_id).startsWith('OFF-')) {
-        this.applyLocalOrderPatch(this.editModal.order, patchPayload);
-        this.editModal.open = false;
-        this.notify('Perubahan order disimpan offline');
+    
+    openPayModal(order) {
+      const remaining = this.orderRemaining(order);
+      if (remaining <= 0) {
+        this.notify('Tagihan ini sudah lunas');
         return;
       }
-
+      this.payModal = {
+        open: true,
+        order,
+        amount: remaining,
+        payment_method: order.payment_method && order.payment_method !== 'BELUM_BAYAR'
+          ? order.payment_method
+          : 'TUNAI'
+      };
+    },
+    
+    async saveOrderPayment() {
+      if (this.loading || !this.payModal.order) return;
+    
+      const order = this.payModal.order;
+      const alreadyPaid = Number(order.paid_amount) || 0;
+      const remaining = this.orderRemaining(order);
+      const rawAmount = this.payModal.amount;
+    
+      if (rawAmount === '' || rawAmount === null || rawAmount === undefined) {
+        this.notify('Nominal pembayaran wajib diisi', 'error');
+        return;
+      }
+    
+      const addAmount = Number(rawAmount);
+      if (!Number.isFinite(addAmount) || !Number.isInteger(addAmount) || addAmount <= 0) {
+        this.notify('Nominal pembayaran harus berupa angka bulat lebih dari 0', 'error');
+        return;
+      }
+      if (addAmount > remaining) {
+        this.notify(`Nominal melebihi sisa tagihan (Rp ${this.formatNum(remaining)})`, 'error');
+        return;
+      }
+    
+      const method = this.payModal.payment_method;
+      if (!['TUNAI', 'QRIS', 'TRANSFER'].includes(method)) {
+        this.notify('Pilih metode pembayaran yang valid', 'error');
+        return;
+      }
+    
+      const newPaidAmount = alreadyPaid + addAmount;
+      const label = addAmount === remaining ? 'Pelunasan' : 'Bayar sebagian';
+      const actor = this.user?.name || this.user?.username || this.user?.role || 'Kasir';
+      const stamp = new Date().toLocaleString('id-ID', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+      const auditLine = `[${stamp}] ${label} Rp${this.formatNum(addAmount)} (${method}) oleh ${actor}`;
+      const updatedNotes = order.notes ? `${order.notes}\n${auditLine}` : auditLine;
+    
+      const patchPayload = {
+        order_id: order.order_id,
+        laundry_status: order.laundry_status,
+        rack_number: order.rack_number || '',
+        paid_amount: newPaidAmount,
+        payment_method: method,
+        notes: updatedNotes
+      };
+    
+      if (!navigator.onLine || String(patchPayload.order_id).startsWith('OFF-')) {
+        this.applyLocalOrderPatch(order, patchPayload);
+        this.payModal.open = false;
+        this.notify(`${label} disimpan offline`);
+        return;
+      }
+    
       this.loading = true;
       try {
         const updated = await this.apiFetch('/api/orders', {
           method: 'PATCH',
           body: JSON.stringify(patchPayload)
         });
-        Object.assign(this.editModal.order, updated, { _offline: false });
+        Object.assign(order, updated, { _offline: false });
+        this.saveLocalCache();
+        this.payModal.open = false;
+        this.notify(`${label} berhasil disimpan`);
+      } catch (err) {
+        if (this.isNetworkFailure(err)) {
+          this.applyLocalOrderPatch(order, patchPayload);
+          this.payModal.open = false;
+          this.notify(`${label} disimpan offline`);
+        } else {
+          this.notify(err.message, 'error');
+        }
+      } finally {
+        this.loading = false;
+      }
+    },
+    
+    openEditOrder(order) {
+      const paid = Number(order.paid_amount) || 0;
+      const method = order.payment_method || (paid > 0 ? 'TUNAI' : 'BELUM_BAYAR');
+      this.editModal = {
+        open: true,
+        order,
+        laundry_status: order.laundry_status,
+        rack_number: order.rack_number || '',
+        paid_amount: paid,
+        payment_method: method,
+        original_paid: paid,
+        original_method: method,
+        correction_reason: '',
+        notes: order.notes || ''
+      };
+    },
+    
+    async saveOrderUpdate() {
+      if (this.loading || !this.editModal.order) return;
+    
+      const order = this.editModal.order;
+      const isOwner = this.user?.role === 'OWNER';
+      let paidAmount = this.editModal.original_paid;
+      let paymentMethod = this.editModal.original_method;
+      let updatedNotes = (this.editModal.notes || '').trim();
+    
+      if (isOwner) {
+        const rawPaid = this.editModal.paid_amount;
+        if (rawPaid === '' || rawPaid === null || rawPaid === undefined) {
+          this.notify('Total kumulatif dibayar tidak boleh kosong (isi 0 jika belum bayar)', 'error');
+          return;
+        }
+    
+        paidAmount = Number(rawPaid);
+        const grandTotal = Number(order.grand_total) || 0;
+        if (!Number.isFinite(paidAmount) || !Number.isInteger(paidAmount) || paidAmount < 0) {
+          this.notify('Nominal koreksi tidak valid', 'error');
+          return;
+        }
+        if (paidAmount > grandTotal) {
+          this.notify(`Nominal melebihi tagihan (Rp ${this.formatNum(grandTotal)})`, 'error');
+          return;
+        }
+    
+        paymentMethod = this.editModal.payment_method || 'BELUM_BAYAR';
+        if (paidAmount === 0) {
+          paymentMethod = 'BELUM_BAYAR';
+        } else if (paymentMethod === 'BELUM_BAYAR') {
+          this.notify('Pilih metode bayar (TUNAI, QRIS, atau TRANSFER)', 'error');
+          return;
+        }
+    
+        const paymentChanged =
+          paidAmount !== this.editModal.original_paid ||
+          paymentMethod !== this.editModal.original_method;
+    
+        if (paymentChanged) {
+          const reason = (this.editModal.correction_reason || '').trim();
+          if (!reason) {
+            this.notify('Alasan koreksi pembayaran wajib diisi', 'error');
+            return;
+          }
+          const actor = this.user?.name || this.user?.username || this.user?.role || 'OWNER';
+          const stamp = new Date().toLocaleString('id-ID', {
+            day: '2-digit',
+            month: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit'
+          });
+          const auditLine = `[${stamp}] Koreksi Rp${this.formatNum(this.editModal.original_paid)} (${this.editModal.original_method}) -> Rp${this.formatNum(paidAmount)} (${paymentMethod}) oleh ${actor}. Alasan: ${reason}`;
+          updatedNotes = updatedNotes ? `${updatedNotes}\n${auditLine}` : auditLine;
+        }
+      }
+    
+      const patchPayload = {
+        order_id: order.order_id,
+        laundry_status: this.editModal.laundry_status,
+        rack_number: this.editModal.rack_number,
+        paid_amount: paidAmount,
+        payment_method: paymentMethod,
+        notes: updatedNotes
+      };
+    
+      if (!navigator.onLine || String(patchPayload.order_id).startsWith('OFF-')) {
+        this.applyLocalOrderPatch(order, patchPayload);
+        this.editModal.open = false;
+        this.notify('Perubahan order disimpan offline');
+        return;
+      }
+    
+      this.loading = true;
+      try {
+        const updated = await this.apiFetch('/api/orders', {
+          method: 'PATCH',
+          body: JSON.stringify(patchPayload)
+        });
+        Object.assign(order, updated, { _offline: false });
         this.saveLocalCache();
         this.editModal.open = false;
         this.notify('Perubahan order disimpan');
       } catch (err) {
         if (this.isNetworkFailure(err)) {
-          this.applyLocalOrderPatch(this.editModal.order, patchPayload);
+          this.applyLocalOrderPatch(order, patchPayload);
           this.editModal.open = false;
           this.notify('Perubahan order disimpan offline');
         } else {
