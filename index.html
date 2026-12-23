@@ -1510,7 +1510,7 @@
                               class="px-2 py-0.5 bg-amber-100 text-amber-800 rounded text-[10px] font-bold">
                           ⏳ Belum Sinkron
                         </span>
-                        <button x-show="ord.photo_data" @click="openPhotoModal(ord)"
+                        <button type="button" x-show="ord.photo_data" @click="openPhotoModal(ord)"
                                 class="px-2 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-[11px] font-semibold transition">
                           📷 Foto
                         </button>
@@ -1525,29 +1525,54 @@
                       <span class="text-[10px] font-bold"
                             :class="ord.payment_status === 'LUNAS' ? 'text-[#0D9488]' : 'text-rose-600'"
                             x-text="ord.payment_status"></span>
+                      <p x-show="ord.laundry_status !== 'BATAL' && orderRemaining(ord) > 0"
+                         class="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                        Dibayar: Rp<span x-text="formatNum(ord.paid_amount || 0)"></span><br>
+                        <span class="text-rose-600 font-bold">Sisa: Rp<span x-text="formatNum(orderRemaining(ord))"></span></span>
+                      </p>
                     </div>
                   </div>
-
+          
                   <p class="text-xs text-slate-600 bg-slate-50 border border-slate-100 px-2.5 py-1.5 rounded-lg"
                      x-text="(ord.items || []).map(i => `${i.name} (${i.qty} ${i.unit})`).join(', ')"></p>
                 </div>
-
-                <div class="grid grid-cols-4 gap-1.5 pt-1">
-                  <button x-show="nextStatusLabel(ord.laundry_status)" @click="quickAdvanceStatus(ord)"
-                          class="col-span-2 text-white text-xs font-semibold py-2 rounded-xl transition"
-                          :class="nextStatusLabel(ord.laundry_status) === 'SELESAI' ? 'bg-[#0D9488] hover:bg-[#0F766E]' : 'bg-[#6D28D9] hover:bg-[#5B21B6]'">
-                    → <span x-text="nextStatusLabel(ord.laundry_status)?.replace('_', ' ')"></span>
-                  </button>
-                  <button x-show="!nextStatusLabel(ord.laundry_status)" disabled
-                          class="col-span-2 bg-slate-100 text-slate-400 text-xs font-semibold py-2 rounded-xl">
-                    Selesai
-                  </button>
-                  <button @click="openEditOrder(ord)" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold py-2 rounded-xl transition">
-                    Edit/Bayar
-                  </button>
-                  <button @click="openReceiptModal(ord)" class="bg-teal-50 hover:bg-teal-100 text-[#0D9488] text-xs font-semibold py-2 rounded-xl transition">
-                    Nota/WA
-                  </button>
+          
+                <div class="space-y-1.5 pt-1">
+                  <div class="grid gap-1.5"
+                       :class="ord.laundry_status !== 'BATAL' && orderRemaining(ord) > 0 ? 'grid-cols-2' : 'grid-cols-1'">
+                    <button type="button"
+                            x-show="nextStatusLabel(ord.laundry_status)"
+                            @click="quickAdvanceStatus(ord)"
+                            class="text-white text-xs font-semibold py-2.5 px-2 rounded-xl transition"
+                            :class="nextStatusLabel(ord.laundry_status) === 'SELESAI' ? 'bg-[#0D9488] hover:bg-[#0F766E]' : 'bg-[#6D28D9] hover:bg-[#5B21B6]'">
+                      → <span x-text="nextStatusLabel(ord.laundry_status)?.replace('_', ' ')"></span>
+                    </button>
+                    <button type="button"
+                            x-show="!nextStatusLabel(ord.laundry_status)"
+                            disabled
+                            class="bg-slate-100 text-slate-400 text-xs font-semibold py-2.5 px-2 rounded-xl">
+                      <span x-text="ord.laundry_status === 'BATAL' ? 'Dibatalkan' : 'Selesai'"></span>
+                    </button>
+                    <button type="button"
+                            x-show="ord.laundry_status !== 'BATAL' && orderRemaining(ord) > 0"
+                            @click="openPayModal(ord)"
+                            class="bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-semibold py-2.5 px-2 rounded-xl transition">
+                      Bayar Sisa
+                    </button>
+                  </div>
+          
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <button type="button"
+                            @click="openEditOrder(ord)"
+                            class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold py-2 rounded-xl transition">
+                      <span x-text="user?.role === 'OWNER' ? 'Edit / Koreksi' : 'Edit Rak / Status'"></span>
+                    </button>
+                    <button type="button"
+                            @click="openReceiptModal(ord)"
+                            class="bg-teal-50 hover:bg-teal-100 text-[#0D9488] text-xs font-semibold py-2 rounded-xl transition">
+                      Nota / WA
+                    </button>
+                  </div>
                 </div>
               </div>
             </template>
@@ -2496,56 +2521,182 @@
   <!-- ========================================================= -->
   <!-- MODAL 1: EDIT STATUS, RAK & PELUNASAN ORDER               -->
   <!-- ========================================================= -->
-  <div x-show="editModal.open" x-cloak class="fixed inset-0 bg-slate-900/50 z-50 flex items-end sm:items-center justify-center p-4">
-    <div class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3">
+  <!-- Modal 1: Bayar / Lunasi Sisa (transaksi harian kasir & owner) -->
+  <div x-show="payModal.open" x-cloak class="fixed inset-0 bg-slate-900/50 z-50 flex items-end sm:items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3.5">
       <div class="flex justify-between items-center border-b border-slate-100 pb-2">
-        <h3 class="font-bold text-base text-slate-900" x-text="'Kelola ' + editModal.order?.order_id"></h3>
-        <button @click="editModal.open = false" class="text-slate-400 font-bold">✕</button>
+        <div class="min-w-0">
+          <h3 class="font-bold text-base text-slate-900">Bayar / Lunasi Sisa</h3>
+          <p class="text-xs text-slate-500 truncate"
+             x-text="`${payModal.order?.order_id || ''} · ${payModal.order?.customer_name || ''}`"></p>
+        </div>
+        <button type="button" :disabled="loading" @click="payModal.open = false" class="text-slate-400 font-bold disabled:opacity-40">✕</button>
       </div>
-
+  
+      <div class="bg-slate-50 border border-slate-200/80 rounded-2xl p-3 space-y-1.5 text-xs">
+        <div class="flex justify-between text-slate-600">
+          <span>Total Tagihan</span>
+          <span class="font-semibold text-slate-900" x-text="'Rp ' + formatNum(payModal.order?.grand_total || 0)"></span>
+        </div>
+        <div class="flex justify-between text-slate-600">
+          <span>Sudah Dibayar</span>
+          <span class="font-semibold text-[#0D9488]" x-text="'Rp ' + formatNum(payModal.order?.paid_amount || 0)"></span>
+        </div>
+        <div class="flex justify-between border-t border-slate-200 pt-1.5 text-sm">
+          <span class="font-bold text-slate-800">Sisa Tagihan</span>
+          <span class="font-bold text-rose-600" x-text="'Rp ' + formatNum(orderRemaining(payModal.order))"></span>
+        </div>
+      </div>
+  
       <div>
-        <label class="block text-xs text-slate-500 mb-1">Status Cucian</label>
-        <select x-model="editModal.laundry_status" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:border-[#6D28D9]">
-          <option value="ANTRI">ANTRI</option>
-          <option value="CUCI">CUCI</option>
-          <option value="SETRIKA">SETRIKA</option>
-          <option value="PACKING">PACKING</option>
-          <option value="SIAP_AMBIL">SIAP AMBIL</option>
-          <option value="SELESAI">SELESAI</option>
-          <option value="BATAL">BATAL</option>
+        <div class="flex justify-between items-center text-xs mb-1">
+          <label class="text-slate-600 font-medium">Nominal Uang Masuk Sekarang</label>
+          <button type="button"
+                  @click="payModal.amount = orderRemaining(payModal.order)"
+                  class="text-[#0D9488] font-bold">Isi Sisa Penuh</button>
+        </div>
+        <input type="number"
+               inputmode="numeric"
+               min="1"
+               :max="orderRemaining(payModal.order)"
+               x-model="payModal.amount"
+               class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-base font-bold text-slate-900 focus:outline-none focus:border-[#0D9488]" />
+        <p x-show="(Number(payModal.amount) || 0) > orderRemaining(payModal.order)"
+           class="text-[11px] font-semibold text-rose-600 mt-1">
+          Nominal melebihi sisa tagihan Rp<span x-text="formatNum(orderRemaining(payModal.order))"></span>.
+        </p>
+        <p x-show="(Number(payModal.amount) || 0) <= orderRemaining(payModal.order)"
+           class="text-[11px] text-slate-500 mt-1">
+          Sisa setelah bayar:
+          <span class="font-bold"
+                :class="orderRemaining(payModal.order) - (Number(payModal.amount) || 0) === 0 ? 'text-[#0D9488]' : 'text-rose-600'"
+                x-text="orderRemaining(payModal.order) - (Number(payModal.amount) || 0) === 0 ? 'LUNAS (Rp 0)' : 'Rp ' + formatNum(Math.max(0, orderRemaining(payModal.order) - (Number(payModal.amount) || 0)))"></span>
+        </p>
+      </div>
+  
+      <div>
+        <label class="block text-xs text-slate-600 font-medium mb-1">Metode Pembayaran Masuk</label>
+        <select x-model="payModal.payment_method"
+                class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:border-[#0D9488]">
+          <option value="TUNAI">TUNAI</option>
+          <option value="QRIS">QRIS</option>
+          <option value="TRANSFER">TRANSFER</option>
         </select>
       </div>
-
+  
+      <button type="button"
+              :disabled="loading"
+              @click="saveOrderPayment"
+              class="w-full bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-50 text-white font-semibold py-3 rounded-xl text-sm transition">
+        <span x-text="loading ? 'Menyimpan...' : 'Simpan Pembayaran'"></span>
+      </button>
+    </div>
+  </div>
+  
+  <!-- Modal 2: Edit Rak / Status & Koreksi Pembayaran (koreksi nominal khusus OWNER) -->
+  <div x-show="editModal.open" x-cloak class="fixed inset-0 bg-slate-900/50 z-50 flex items-end sm:items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3 max-h-[90vh] overflow-y-auto">
+      <div class="flex justify-between items-center border-b border-slate-100 pb-2">
+        <h3 class="font-bold text-base text-slate-900" x-text="'Kelola ' + (editModal.order?.order_id || '')"></h3>
+        <button type="button" :disabled="loading" @click="editModal.open = false" class="text-slate-400 font-bold disabled:opacity-40">✕</button>
+      </div>
+  
       <div class="grid grid-cols-2 gap-2">
         <div>
-          <label class="block text-xs text-slate-500 mb-1">Nomor Rak</label>
-          <input type="text" x-model="editModal.rack_number" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-[#6D28D9]" />
-        </div>
-        <div>
-          <label class="block text-xs text-slate-500 mb-1">Metode Bayar</label>
-          <select x-model="editModal.payment_method"
-                  @change="if (editModal.payment_method === 'BELUM_BAYAR') editModal.paid_amount = 0"
+          <label class="block text-xs text-slate-500 mb-1">Status Cucian</label>
+          <select x-model="editModal.laundry_status"
                   class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:border-[#6D28D9]">
-            <option value="TUNAI">TUNAI</option>
-            <option value="QRIS">QRIS</option>
-            <option value="TRANSFER">TRANSFER</option>
-            <option value="BELUM_BAYAR">BELUM BAYAR</option>
+            <option value="ANTRI">ANTRI</option>
+            <option value="CUCI">CUCI</option>
+            <option value="SETRIKA">SETRIKA</option>
+            <option value="PACKING">PACKING</option>
+            <option value="SIAP_AMBIL">SIAP AMBIL</option>
+            <option value="SELESAI">SELESAI</option>
+            <option value="BATAL">BATAL</option>
           </select>
         </div>
-      </div>
-
-      <div>
-        <div class="flex justify-between text-xs mb-1">
-          <span class="text-slate-500">Dibayar (Tagihan: Rp<span x-text="formatNum(editModal.order?.grand_total)"></span>)</span>
-          <button type="button"
-                  @click="editModal.paid_amount = editModal.order?.grand_total; if (editModal.payment_method === 'BELUM_BAYAR') editModal.payment_method = 'TUNAI'"
-                  class="text-[#0D9488] font-bold">Lunasi Penuh</button>
+        <div>
+          <label class="block text-xs text-slate-500 mb-1">Nomor Rak</label>
+          <input type="text"
+                 x-model="editModal.rack_number"
+                 class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-[#6D28D9]" />
         </div>
-        <input type="number" x-model="editModal.paid_amount" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-bold focus:outline-none focus:border-[#6D28D9]" />
       </div>
-
-      <button @click="saveOrderUpdate" class="w-full bg-[#0D9488] hover:bg-[#0F766E] text-white font-semibold py-3 rounded-xl text-sm transition">
-        Simpan Perubahan
+  
+      <div>
+        <label class="block text-xs text-slate-500 mb-1">Catatan Order</label>
+        <textarea rows="2"
+                  x-model="editModal.notes"
+                  class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:outline-none focus:border-[#6D28D9]"></textarea>
+      </div>
+  
+      <!-- Bagian pembayaran: hanya OWNER yang dapat mengoreksi nominal -->
+      <template x-if="user?.role !== 'OWNER'">
+        <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-1 text-xs">
+          <div class="flex justify-between">
+            <span class="text-slate-500">Total Sudah Dibayar</span>
+            <span class="font-bold text-slate-800"
+                  x-text="`Rp ${formatNum(editModal.original_paid)} (${editModal.original_method})`"></span>
+          </div>
+          <p class="text-[11px] text-slate-500">
+            Untuk pelunasan gunakan tombol <b>Bayar Sisa</b>. Koreksi salah ketik atau pembatalan nominal hanya dapat dilakukan oleh Owner.
+          </p>
+        </div>
+      </template>
+  
+      <template x-if="user?.role === 'OWNER'">
+        <div class="bg-amber-50/70 border border-amber-200 rounded-2xl p-3 space-y-2.5">
+          <div>
+            <p class="text-xs font-bold text-amber-900">Koreksi Total Pembayaran (Khusus Owner)</p>
+            <p class="text-[11px] text-amber-800">
+              Gunakan bagian ini hanya untuk merevisi salah ketik atau membatalkan nominal tercatat. Untuk pelunasan baru, pakai tombol <b>Bayar Sisa</b>.
+            </p>
+          </div>
+  
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[11px] text-slate-600 mb-1">
+                Total Kumulatif (Tagihan Rp<span x-text="formatNum(editModal.order?.grand_total || 0)"></span>)
+              </label>
+              <input type="number"
+                     inputmode="numeric"
+                     min="0"
+                     :max="editModal.order?.grand_total || null"
+                     x-model="editModal.paid_amount"
+                     class="w-full px-3 py-2 border border-amber-300 bg-white rounded-xl text-sm font-bold focus:outline-none focus:border-[#6D28D9]" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-600 mb-1">Metode Bayar</label>
+              <select x-model="editModal.payment_method"
+                      @change="if (editModal.payment_method === 'BELUM_BAYAR') editModal.paid_amount = 0"
+                      class="w-full px-3 py-2 border border-amber-300 bg-white rounded-xl text-sm focus:outline-none focus:border-[#6D28D9]">
+                <option value="TUNAI">TUNAI</option>
+                <option value="QRIS">QRIS</option>
+                <option value="TRANSFER">TRANSFER</option>
+                <option value="BELUM_BAYAR">BELUM BAYAR</option>
+              </select>
+            </div>
+          </div>
+  
+          <div class="text-[11px] text-slate-600">
+            Tercatat awal: <span class="font-bold" x-text="`Rp ${formatNum(editModal.original_paid)} (${editModal.original_method})`"></span>
+          </div>
+  
+          <div x-show="editModal.paid_amount === '' || Number(editModal.paid_amount) !== editModal.original_paid || editModal.payment_method !== editModal.original_method">
+            <label class="block text-[11px] font-semibold text-amber-900 mb-1">Alasan Koreksi (wajib diisi)</label>
+            <input type="text"
+                   x-model="editModal.correction_reason"
+                   placeholder="Contoh: Salah ketik DP 200.000 seharusnya 20.000"
+                   class="w-full px-3 py-2 border border-amber-300 bg-white rounded-xl text-xs focus:outline-none focus:border-[#6D28D9]" />
+          </div>
+        </div>
+      </template>
+  
+      <button type="button"
+              :disabled="loading"
+              @click="saveOrderUpdate"
+              class="w-full bg-[#6D28D9] hover:bg-[#5B21B6] disabled:opacity-50 text-white font-semibold py-3 rounded-xl text-sm transition">
+        <span x-text="loading ? 'Menyimpan...' : 'Simpan Perubahan'"></span>
       </button>
     </div>
   </div>
