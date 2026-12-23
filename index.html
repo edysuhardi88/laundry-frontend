@@ -1598,22 +1598,6 @@
         <!-- TAB D: DASBOR LAPORAN KEUANGAN (MOBILE-FIRST)         -->
         <!-- ===================================================== -->
         <main x-show="view === 'report' && user?.role === 'OWNER'" class="min-h-screen bg-[#F8FAFC] pb-24">
-          <!-- 1. Header Atas Ringkas -->
-          <div class="bg-[#5B21B6] text-white">
-            <div class="max-w-md lg:max-w-none mx-auto h-10 lg:h-11 px-4 lg:px-6 flex items-center justify-between gap-2 text-xs">
-              <div class="flex items-center gap-2 min-w-0">
-                <div class="w-6 h-6 lg:w-7 lg:h-7 rounded-md bg-white p-0.5 shrink-0 flex items-center justify-center shadow-sm">
-                  <img src="/assets/logo-header.png"
-                       alt="Loundra"
-                       class="w-full h-full object-contain select-none" />
-                </div>
-                <span class="font-semibold truncate"
-                      x-text="settings?.shop_name || tenantId || 'Outlet Aktif'"></span>
-              </div>
-              <span class="shrink-0 text-[10px] font-medium px-2 py-0.5 rounded bg-white/15 text-white">Laporan</span>
-            </div>
-          </div>
-
           <div class="max-w-md lg:max-w-none mx-auto px-3.5 py-3.5 lg:px-6 lg:py-5 space-y-3.5 lg:space-y-5">
             <!-- 2. Kartu Filter & Cakupan Laporan -->
             <div class="bg-white border border-[#E2E8F0] rounded-2xl p-4 lg:p-5 flex flex-col gap-3">
