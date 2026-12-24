@@ -188,12 +188,6 @@ async function attachPaymentsToOrders(env, tenantId, orderRows) {
   }));
 }
 
-export default {
-  async fetch(request, env) {
-    // ... kode routing dan autentikasi Anda ...
-  }
-};
-
 async function getAccessibleTenants(env, userId, primaryTenantId, role) {
   const baseRow = await env.DB.prepare(
     `SELECT t.tenant_id, t.status, t.expired_at, COALESCE(t.group_id, '') AS group_id,
@@ -1940,8 +1934,14 @@ export async function handleGatewayRequest(request, env) {
       }
     }
 
-    return jsonRes({ ok: false, error: 'Route tidak didukung.' }, 404, env);
-  } catch (err) {
+    return jsonRes({
+      ok: false,
+      error: 'Route tidak didukung.',
+      debug_ver: 'cek-payments-1',
+      debug_method: method,
+      debug_path: path
+    }, 404, env); 
+    catch (err) {
     return jsonRes({ ok: false, error: 'Database Error: ' + err.message }, 500, env);
   }
 }
