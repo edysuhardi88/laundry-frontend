@@ -1352,7 +1352,6 @@ export async function handleGatewayRequest(request, env) {
         const amount = Number(payload.amount);
         const paymentMethod = String(payload.payment_method || '').toUpperCase().trim();
         const noteText = payload.notes !== undefined ? String(payload.notes).trim() : '';
-        const actorName = String(payload.actor_name || ''); // utamakan nama/username dari sesi auth Worker Anda
       
         if (!orderId) return jsonRes({ ok: false, error: 'order_id wajib diisi.' }, 400, env);
         if (!Number.isFinite(amount) || !Number.isInteger(amount) || amount <= 0) {
@@ -1411,7 +1410,7 @@ export async function handleGatewayRequest(request, env) {
                 WHERE tenant_id = ?2 AND order_id = ?3 AND status = 'VALID'
               ), 0)) >= ?4
           )`
-        ).bind(paymentId, tenantId, orderId, amount, paymentMethod, paymentType, paidAt, actorName, noteText || null);
+        ).bind(paymentId, tenantId, orderId, amount, paymentMethod, paymentType, paidAt, user.username, noteText || null);
       
         const [insertRes] = await env.DB.batch([
           insertStmt,
@@ -1434,8 +1433,7 @@ export async function handleGatewayRequest(request, env) {
       }
 
       if (method === 'POST' && path === '/api/orders/payments/void') {
-        // Ganti userRole & actorName dengan variabel hasil verifikasi auth Worker Anda
-        if (userRole !== 'OWNER') {
+        if (user.role !== 'OWNER') {
           return jsonRes({ ok: false, error: 'Hanya Owner yang dapat membatalkan pembayaran.' }, 403, env);
         }
       
@@ -1458,7 +1456,7 @@ export async function handleGatewayRequest(request, env) {
             `UPDATE order_payments
              SET status = 'VOID', void_reason = ?, voided_at = ?, voided_by = ?
              WHERE tenant_id = ? AND payment_id = ? AND status = 'VALID'`
-          ).bind(voidReason, new Date().toISOString(), actorName, tenantId, paymentId),
+          ).bind(voidReason, new Date().toISOString(), user.username, tenantId, paymentId),
           syncOrderSummaryStmt(env, tenantId, target.order_id)
         ]);
       
@@ -1497,8 +1495,7 @@ export async function handleGatewayRequest(request, env) {
         ];
       
         if (paymentChanged) {
-          // Ganti userRole & actorName dengan variabel hasil verifikasi auth Worker Anda
-          if (userRole !== 'OWNER') {
+          if (user.role !== 'OWNER') {
             return jsonRes({ ok: false, error: 'Koreksi nominal hanya dapat dilakukan oleh Owner.' }, 403, env);
           }
           if (!Number.isFinite(nextPaid) || !Number.isInteger(nextPaid) || nextPaid < 0 || nextPaid > grandTotal) {
@@ -1519,7 +1516,7 @@ export async function handleGatewayRequest(request, env) {
               `UPDATE order_payments
                SET status = 'VOID', void_reason = ?, voided_at = ?, voided_by = ?
                WHERE tenant_id = ? AND order_id = ? AND status = 'VALID'`
-            ).bind(`Koreksi total: ${reason}`, nowIso, actorName, tenantId, orderId)
+            ).bind(`Koreksi total: ${reason}`, nowIso, user.username, tenantId, orderId)
           );
       
           if (nextPaid > 0) {
@@ -1536,7 +1533,7 @@ export async function handleGatewayRequest(request, env) {
                 nextPaid,
                 nextMethod,
                 existing.created_at,
-                actorName,
+                user.username,
                 `Koreksi total: ${reason}`
               )
             );
