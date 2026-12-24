@@ -562,6 +562,7 @@ export async function handleGatewayRequest(request, env) {
         } catch {}
 
         await env.DB.batch([
+          env.DB.prepare('DELETE FROM order_payments WHERE tenant_id = ?').bind(targetTenant),
           env.DB.prepare('DELETE FROM orders WHERE tenant_id = ?').bind(targetTenant),
           env.DB.prepare('DELETE FROM expenses WHERE tenant_id = ?').bind(targetTenant),
           env.DB.prepare('DELETE FROM customers WHERE tenant_id = ?').bind(targetTenant),
@@ -570,7 +571,6 @@ export async function handleGatewayRequest(request, env) {
           env.DB.prepare('DELETE FROM settings WHERE tenant_id = ?').bind(targetTenant),
           env.DB.prepare('DELETE FROM user_tenants WHERE tenant_id = ?').bind(targetTenant),
           env.DB.prepare('DELETE FROM tenants WHERE tenant_id = ?').bind(targetTenant)
-          env.DB.prepare('DELETE FROM order_payments WHERE tenant_id = ?').bind(targetTenant)
         ]);
 
         return jsonRes({ ok: true, code: 200, data: { deleted: true } }, 200, env);
@@ -1934,14 +1934,8 @@ export async function handleGatewayRequest(request, env) {
       }
     }
 
-    return jsonRes({
-      ok: false,
-      error: 'Route tidak didukung.',
-      debug_ver: 'cek-payments-1',
-      debug_method: method,
-      debug_path: path
-    }, 404, env); 
-    catch (err) {
+    return jsonRes({ ok: false, error: 'Route tidak didukung.' }, 404, env);
+  } catch (err) {
     return jsonRes({ ok: false, error: 'Database Error: ' + err.message }, 500, env);
   }
 }
