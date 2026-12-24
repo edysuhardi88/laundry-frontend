@@ -868,34 +868,50 @@ export async function handleGatewayRequest(request, env) {
 
         const placeholders = targetIds.map(() => '?').join(',');
 
+        // Konversi ISO UTC (berakhiran 'Z') ke tanggal WITA (+8 jam); ganti ke '+7 hours' jika cabang di WIB
+        const sqlDayExpr = (col) =>
+          `CASE WHEN ${col} LIKE '%Z' THEN date(${col}, '+8 hours') ELSE substr(${col}, 1, 10) END`;
+        const ordDayExpr = sqlDayExpr('created_at');
+        const payDayExpr = sqlDayExpr('paid_at');
+
         const startMs = new Date(`${startDate}T00:00:00Z`).getTime();
         const endMs = new Date(`${endDate}T00:00:00Z`).getTime();
         const spanDays = Math.max(1, Math.round((endMs - startMs) / 86400000) + 1);
         const prevEndStr = new Date(startMs - 86400000).toISOString().slice(0, 10);
         const prevStartStr = new Date(startMs - spanDays * 86400000).toISOString().slice(0, 10);
 
-        const [ordRes, expRes, prevOrdRes, prevExpRes, srvRes] = await env.DB.batch([
+        const [ordRes, expRes, prevOrdRes, prevExpRes, srvRes, payRes] = await env.DB.batch([
           env.DB.prepare(
-            `SELECT * FROM orders WHERE tenant_id IN (${placeholders}) AND laundry_status != 'BATAL' AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ? ORDER BY created_at ASC`
+            `SELECT *, (${ordDayExpr}) AS report_day FROM orders WHERE tenant_id IN (${placeholders}) AND laundry_status != 'BATAL' AND (${ordDayExpr}) >= ? AND (${ordDayExpr}) <= ? ORDER BY created_at ASC`
           ).bind(...targetIds, startDate, endDate),
           env.DB.prepare(
-            `SELECT * FROM expenses WHERE tenant_id IN (${placeholders}) AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ? ORDER BY created_at DESC`
+            `SELECT *, (${ordDayExpr}) AS report_day FROM expenses WHERE tenant_id IN (${placeholders}) AND (${ordDayExpr}) >= ? AND (${ordDayExpr}) <= ? ORDER BY created_at DESC`
           ).bind(...targetIds, startDate, endDate),
           env.DB.prepare(
-            `SELECT grand_total, paid_amount FROM orders WHERE tenant_id IN (${placeholders}) AND laundry_status != 'BATAL' AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?`
+            `SELECT grand_total, paid_amount FROM orders WHERE tenant_id IN (${placeholders}) AND laundry_status != 'BATAL' AND (${ordDayExpr}) >= ? AND (${ordDayExpr}) <= ?`
           ).bind(...targetIds, prevStartStr, prevEndStr),
           env.DB.prepare(
-            `SELECT amount FROM expenses WHERE tenant_id IN (${placeholders}) AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?`
+            `SELECT amount FROM expenses WHERE tenant_id IN (${placeholders}) AND (${ordDayExpr}) >= ? AND (${ordDayExpr}) <= ?`
           ).bind(...targetIds, prevStartStr, prevEndStr),
           env.DB.prepare(
             `SELECT tenant_id, service_id, name, category FROM services WHERE tenant_id IN (${placeholders})`
-          ).bind(...targetIds)
+          ).bind(...targetIds),
+          env.DB.prepare(
+            `SELECT tenant_id, order_id, amount, payment_method, paid_at, (${payDayExpr}) AS report_day
+             FROM order_payments
+             WHERE tenant_id IN (${placeholders})
+               AND status = 'VALID'
+               AND (${payDayExpr}) >= ?
+               AND (${payDayExpr}) <= ?
+             ORDER BY paid_at ASC, rowid ASC`
+          ).bind(...targetIds, startDate, endDate)
         ]);
 
         const orders = ordRes.results || [];
         const expenses = expRes.results || [];
         const prevOrders = prevOrdRes.results || [];
         const prevExpenses = prevExpRes.results || [];
+        const payments = payRes.results || [];
         const serviceCatMap = new Map(
           (srvRes.results || []).map((s) => [`${s.tenant_id}:${s.service_id}`, s.category || ''])
         );
@@ -913,6 +929,21 @@ export async function handleGatewayRequest(request, env) {
         const rawOrders = [];
         const branchStats = {};
 
+        const ensureDay = (dayKey) => {
+          if (!dailyMap[dayKey]) {
+            dailyMap[dayKey] = {
+              date: dayKey,
+              revenue: 0,
+              expense: 0,
+              cash_in: 0,
+              tunai: 0,
+              qris: 0,
+              transfer: 0
+            };
+          }
+          return dailyMap[dayKey];
+        };
+
         for (const tid of targetIds) {
           branchStats[tid] = {
             tenant_id: tid,
@@ -927,6 +958,7 @@ export async function handleGatewayRequest(request, env) {
           };
         }
 
+        // 1. Omzet, piutang nota, dan kategori layanan dari tabel orders
         for (const o of orders) {
           const grand = Number(o.grand_total) || 0;
           const paid = Number(o.paid_amount) || 0;
@@ -936,7 +968,6 @@ export async function handleGatewayRequest(request, env) {
 
           grossRevenue += grand;
           totalDiscount += disc;
-          cashIn += paid;
           if (grand > paid) receivables += (grand - paid);
 
           if (bStat) {
@@ -965,24 +996,12 @@ export async function handleGatewayRequest(request, env) {
             }
           }
 
-          const method = o.payment_method || 'TUNAI';
-          if (paid > 0) {
-            paymentBreakdown[method] = (paymentBreakdown[method] || 0) + paid;
-            if (method === 'TUNAI') {
-              cashOnHand += paid;
-              if (bStat) bStat.cash_on_hand += paid;
-            } else {
-              cashInBank += paid;
-              if (bStat) bStat.cash_in_bank += paid;
-            }
-          }
-
-          const dayKey = String(o.created_at || '').slice(0, 10);
+          const dayKey = o.report_day || String(o.created_at || '').slice(0, 10);
           if (dayKey) {
-            if (!dailyMap[dayKey]) dailyMap[dayKey] = { date: dayKey, revenue: 0, expense: 0 };
-            dailyMap[dayKey].revenue += grand;
+            ensureDay(dayKey).revenue += grand;
           }
 
+          const method = o.payment_method || (paid > 0 ? 'TUNAI' : 'BELUM_BAYAR');
           rawOrders.push({
             tenant_id: o.tenant_id,
             branch_name: branchNameMap.get(o.tenant_id) || o.tenant_id,
@@ -1002,6 +1021,36 @@ export async function handleGatewayRequest(request, env) {
           });
         }
 
+        // 2. Arus kas masuk per tanggal & per metode bayar dari tabel order_payments
+        for (const p of payments) {
+          const amt = Number(p.amount) || 0;
+          if (amt <= 0) continue;
+
+          const bStat = branchStats[p.tenant_id];
+          const m = String(p.payment_method || 'TUNAI').toUpperCase().trim();
+
+          cashIn += amt;
+          paymentBreakdown[m] = (paymentBreakdown[m] || 0) + amt;
+
+          if (m === 'TUNAI') {
+            cashOnHand += amt;
+            if (bStat) bStat.cash_on_hand += amt;
+          } else {
+            cashInBank += amt;
+            if (bStat) bStat.cash_in_bank += amt;
+          }
+
+          const dayKey = p.report_day || String(p.paid_at || '').slice(0, 10);
+          if (dayKey) {
+            const dRow = ensureDay(dayKey);
+            dRow.cash_in += amt;
+            if (m === 'TUNAI') dRow.tunai += amt;
+            else if (m === 'QRIS') dRow.qris += amt;
+            else if (m === 'TRANSFER') dRow.transfer += amt;
+          }
+        }
+
+        // 3. Pengeluaran operasional dari tabel expenses
         let totalExpenses = 0;
         const expenseBreakdown = {};
         const opexBuckets = {
@@ -1041,14 +1090,14 @@ export async function handleGatewayRequest(request, env) {
             opexBuckets['Operasional Lainnya'] += amt;
           }
 
-          const dayKey = String(e.created_at || '').slice(0, 10);
+          const dayKey = e.report_day || String(e.created_at || '').slice(0, 10);
           if (dayKey) {
-            if (!dailyMap[dayKey]) dailyMap[dayKey] = { date: dayKey, revenue: 0, expense: 0 };
-            dailyMap[dayKey].expense += amt;
+            ensureDay(dayKey).expense += amt;
           }
 
+          const { report_day, ...expClean } = e;
           expenseItems.push({
-            ...e,
+            ...expClean,
             branch_name: branchNameMap.get(e.tenant_id) || e.tenant_id
           });
         }
@@ -1110,12 +1159,7 @@ export async function handleGatewayRequest(request, env) {
           }
         }, 200, env);
       }
-    }
-
-    if (method === 'POST' || method === 'PATCH') {
-      let payload;
-      try { payload = await request.json(); } catch { return jsonRes({ ok: false, error: 'Body JSON tidak valid.' }, 400, env); }
-
+      
       // --- BUAT ORDER BARU + FOTO CUCIAN ---
       if (method === 'POST' && path === '/api/orders') {
         const custName = String(payload.customer_name || '').trim();
