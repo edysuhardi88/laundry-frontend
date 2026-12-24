@@ -1361,6 +1361,57 @@ function laundryApp() {
       if (entries.length === 1) return entries[0][0];
       return entries.map(([method, amt]) => `${method} Rp ${this.formatNum(amt)}`).join(' + ');
     },
+
+    padReceiptLine(left, right, width = 32) {
+      const l = String(left ?? '');
+      const r = String(right ?? '');
+      if (l.length + r.length + 1 <= width) {
+        return l + ' '.repeat(width - l.length - r.length) + r;
+      }
+      const maxLeft = Math.max(1, width - r.length - 1);
+      return `${l.slice(0, maxLeft)} ${r}`;
+    },
+    
+    buildPaymentText58mm(order, width = 32) {
+      const line = '-'.repeat(width);
+      const valid = this.validOrderPayments(order);
+      const paidAmount = Number(order?.paid_amount) || 0;
+      const grandTotal = Number(order?.grand_total) || 0;
+      const remaining = this.orderRemaining(order);
+      const statusLabel = String(
+        order?.payment_status || (paidAmount >= grandTotal && grandTotal > 0 ? 'LUNAS' : paidAmount > 0 ? 'DP' : 'BELUM_LUNAS')
+      ).replace('_', ' ');
+    
+      const uniqueMethods = [...new Set(valid.map((p) => p.payment_method).filter((m) => m && m !== '-'))];
+      const methodText = uniqueMethods.length > 0 ? uniqueMethods.join(' + ') : 'BELUM BAYAR';
+    
+      const rows = [line, 'Rincian Pembayaran:'];
+    
+      if (valid.length === 0) {
+        rows.push('Belum ada pembayaran');
+      } else {
+        for (const p of valid) {
+          const dateStr = String(p.paid_at_label || '-').replace(',', '');
+          rows.push(`${dateStr} (${p.payment_method})`.slice(0, width));
+          rows.push(this.padReceiptLine(p.label, `Rp ${this.formatNum(p.amount)}`, width));
+        }
+      }
+    
+      rows.push(line);
+      if (`Metode ${methodText}`.length <= width) {
+        rows.push(this.padReceiptLine('Metode', methodText, width));
+      } else {
+        rows.push('Metode:');
+        rows.push(methodText.slice(0, width));
+      }
+      rows.push(this.padReceiptLine('Total Dibayar', `Rp ${this.formatNum(paidAmount)}`, width));
+      if (remaining > 0) {
+        rows.push(this.padReceiptLine('Sisa Tagihan', `Rp ${this.formatNum(remaining)}`, width));
+      }
+      rows.push(this.padReceiptLine('Status', statusLabel, width));
+    
+      return rows.join('\n');
+    },
     
     openPayModal(order) {
       const remaining = this.orderRemaining(order);
@@ -1568,6 +1619,7 @@ function laundryApp() {
 
     // --- CETAK STRUK THERMAL 58MM (RAWBT) & NOTA WHATSAPP ---
     buildReceipt58mm(order) {
+      if (!order) return '';
       const W = 32;
       const line = '-'.repeat(W);
 
@@ -1622,10 +1674,7 @@ function laundryApp() {
         return `${nameLines}\n${row(qtyPrice, subTotal)}`;
       }).join('\n');
 
-      const paid = Number(order.paid_amount) || 0;
       const grand = Number(order.grand_total) || 0;
-      const sisa = Math.max(0, grand - paid);
-      const isUnpaid = paid === 0 || order.payment_method === 'BELUM_BAYAR';
       const trackLink = `${window.location.host}/?track=${this.tenantId}/${order.order_id}`;
 
       return [
@@ -1646,10 +1695,7 @@ function laundryApp() {
           ? row(order.promo_code ? `Diskon (${order.promo_code})` : 'Diskon', `-Rp${this.formatNum(order.discount)}`)
           : null,
         row('TOTAL', `Rp${this.formatNum(grand)}`),
-        isUnpaid
-          ? row('Bayar', 'BELUM BAYAR')
-          : row(`Bayar (${order.payment_method})`, `Rp${this.formatNum(paid)}`),
-        sisa > 0 ? row('SISA TAGIHAN', `Rp${this.formatNum(sisa)}`) : row('STATUS', 'LUNAS'),
+        this.buildPaymentText58mm(order, W),
         line,
         order.notes ? `${wrapLines('Catatan: ' + order.notes).join('\n')}\n${line}` : null,
         center('Cek status cucian online:'),
@@ -1661,6 +1707,7 @@ function laundryApp() {
     },
 
     openReceiptModal(order) {
+      if (!order) return;
       this.receiptModal = {
         open: true,
         order,
@@ -1690,12 +1737,35 @@ function laundryApp() {
     },
 
     sendWhatsAppReceipt(order) {
+      if (!order) return;
+      const waPhone = String(order.customer_wa || '').replace(/\D/g, '').replace(/^0/, '62');
+      if (!waPhone) {
+        this.notify('Nomor WhatsApp pelanggan belum tersedia', 'error');
+        return;
+      }
+    
       const items = (order.items || [])
         .map((i) => `• ${i.name} (${i.qty} ${i.unit}) = Rp${this.formatNum(i.total)}`)
         .join('\n');
-      const sisa = Math.max(0, Number(order.grand_total) - Number(order.paid_amount));
+    
+      const grandTotal = Number(order.grand_total) || 0;
+      const paidAmount = Number(order.paid_amount) || 0;
+      const sisa = Math.max(0, grandTotal - paidAmount);
       const trackUrl = `${window.location.origin}/?track=${this.tenantId}/${order.order_id}`;
-
+    
+      const validPayments = this.validOrderPayments(order);
+      const paymentLines = validPayments.length > 0
+        ? validPayments.map(
+            (p) => `• ${p.paid_at_label} | ${p.label} (${p.payment_method}): Rp${this.formatNum(p.amount)}`
+          )
+        : ['• Belum ada pembayaran'];
+    
+      const methodSummary = this.paymentMethodSummaryText(order);
+      const hasMixedMethods = methodSummary.includes('+');
+      const statusLabel = String(
+        order.payment_status || (paidAmount >= grandTotal && grandTotal > 0 ? 'LUNAS' : paidAmount > 0 ? 'DP' : 'BELUM_LUNAS')
+      ).replace('_', ' ');
+    
       const msgLines = [
         `*NOTA DIGITAL - ${this.settings.shop_name || 'LAUNDRY'}*`,
         `No. Nota: *${order.order_id}*`,
@@ -1710,18 +1780,22 @@ function laundryApp() {
         Number(order.discount) > 0
           ? `Diskon${order.promo_code ? ' (' + order.promo_code + ')' : ''}: -Rp${this.formatNum(order.discount)}`
           : null,
-        `Total: *Rp${this.formatNum(order.grand_total)}*`,
-        `Total: *Rp${this.formatNum(order.grand_total)}*`,
-        `Status Bayar: *${order.payment_status}* ${sisa > 0 ? `(Sisa: Rp${this.formatNum(sisa)})` : ''}`,
+        `Total: *Rp${this.formatNum(grandTotal)}*`,
+        ``,
+        `*Rincian Pembayaran:*`,
+        ...paymentLines,
+        hasMixedMethods ? `Ringkasan Metode: ${methodSummary}` : null,
+        `Total Dibayar: *Rp${this.formatNum(paidAmount)}*`,
+        `Status Bayar: *${statusLabel}*${sisa > 0 ? ` (Sisa: Rp${this.formatNum(sisa)})` : ''}`,
         ``,
         `Pantau progres & foto cucian Anda di link berikut:`,
         trackUrl,
         ``,
         `Terima kasih telah mempercayakan cucian Anda kepada kami!`
       ].filter((v) => v !== null).join('\n');
-
-      const waUrl = `https://wa.me/${order.customer_wa}?text=${encodeURIComponent(msgLines)}`;
-      window.open(waUrl, '_blank');
+    
+      const waUrl = `https://wa.me/${waPhone}?text=${encodeURIComponent(msgLines)}`;
+      window.open(waUrl, '_blank', 'noopener');
     },
 
     // --- PENGELUARAN ---
