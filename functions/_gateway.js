@@ -157,6 +157,37 @@ async function getOrderWithPayments(env, tenantId, orderId) {
   return { ...formatOrderRow(orderRow), payments: payments || [] };
 }
 
+async function attachPaymentsToOrders(env, tenantId, orderRows) {
+  if (!Array.isArray(orderRows) || orderRows.length === 0) return [];
+
+  const orderIds = orderRows.map((r) => r.order_id).filter(Boolean);
+  const payMap = new Map();
+  const chunkSize = 80;
+
+  for (let i = 0; i < orderIds.length; i += chunkSize) {
+    const chunk = orderIds.slice(i, i + chunkSize);
+    const placeholders = chunk.map(() => '?').join(',');
+    const { results } = await env.DB.prepare(
+      `SELECT order_id, payment_id, amount, payment_method, payment_type, status,
+              paid_at, created_by, notes, void_reason, voided_at, voided_by
+       FROM order_payments
+       WHERE tenant_id = ? AND order_id IN (${placeholders})
+       ORDER BY paid_at ASC, rowid ASC`
+    ).bind(tenantId, ...chunk).all();
+
+    for (const p of results || []) {
+      if (!payMap.has(p.order_id)) payMap.set(p.order_id, []);
+      const { order_id, ...payClean } = p;
+      payMap.get(order_id).push(payClean);
+    }
+  }
+
+  return orderRows.map((row) => ({
+    ...formatOrderRow(row),
+    payments: payMap.get(row.order_id) || []
+  }));
+}
+
 export default {
   async fetch(request, env) {
     // ... kode routing dan autentikasi Anda ...
@@ -782,7 +813,7 @@ export async function handleGatewayRequest(request, env) {
           bank_account_holder: String(rawSettings.bank_account_holder || ''),
           qris_image: String(rawSettings.qris_image || '')
         };
-        const orders = (ordRes.results || []).map(formatOrderRow);
+        const orders = await attachPaymentsToOrders(env, tenantId, ordRes.results || []);
         const promos = (prmRes.results || []).map((p) => ({ ...p, is_active: Boolean(p.is_active) }));
 
         return jsonRes({ ok: true, code: 200, data: { services, settings, orders, promos } }, 200, env);
