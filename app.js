@@ -1285,7 +1285,6 @@ function laundryApp() {
       if (this.loading || !this.payModal.order) return;
     
       const order = this.payModal.order;
-      const alreadyPaid = Number(order.paid_amount) || 0;
       const remaining = this.orderRemaining(order);
       const rawAmount = this.payModal.amount;
     
@@ -1310,39 +1309,36 @@ function laundryApp() {
         return;
       }
     
-      const newPaidAmount = alreadyPaid + addAmount;
       const label = addAmount === remaining ? 'Pelunasan' : 'Bayar sebagian';
       const actor = this.user?.name || this.user?.username || this.user?.role || 'Kasir';
-      const stamp = new Date().toLocaleString('id-ID', {
-        day: '2-digit',
-        month: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit'
-      });
-      const auditLine = `[${stamp}] ${label} Rp${this.formatNum(addAmount)} (${method}) oleh ${actor}`;
-      const updatedNotes = order.notes ? `${order.notes}\n${auditLine}` : auditLine;
     
-      const patchPayload = {
+      // [DIUBAH] 1. Buat ID transaksi unik untuk mencegah dobel bayar
+      const clientPaymentId = (window.crypto && crypto.randomUUID)
+        ? crypto.randomUUID()
+        : `PAY-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    
+      // [DIUBAH] 2. Ganti patchPayload -> payPayload (nominal transaksi baru saja)
+      const payPayload = {
         order_id: order.order_id,
-        laundry_status: order.laundry_status,
-        rack_number: order.rack_number || '',
-        paid_amount: newPaidAmount,
+        amount: addAmount,
         payment_method: method,
-        notes: updatedNotes
+        client_payment_id: clientPaymentId,
+        paid_at: new Date().toISOString(),
+        notes: `${label} oleh ${actor}`
       };
     
-      if (!navigator.onLine || String(patchPayload.order_id).startsWith('OFF-')) {
-        this.applyLocalOrderPatch(order, patchPayload);
-        this.payModal.open = false;
-        this.notify(`${label} disimpan offline`);
+      // [DIUBAH] 3. Tahan pelunasan offline sampai antrean sync mendukung POST /api/orders/payments
+      if (!navigator.onLine || String(payPayload.order_id).startsWith('OFF-')) {
+        this.notify('Pelunasan perlu koneksi online dan nota yang sudah tersinkron.', 'error');
         return;
       }
     
       this.loading = true;
       try {
-        const updated = await this.apiFetch('/api/orders', {
-          method: 'PATCH',
-          body: JSON.stringify(patchPayload)
+        // [DIUBAH] 4. Kirim ke endpoint ledger baru
+        const updated = await this.apiFetch('/api/orders/payments', {
+          method: 'POST',
+          body: JSON.stringify(payPayload)
         });
         Object.assign(order, updated, { _offline: false });
         this.saveLocalCache();
@@ -1350,9 +1346,7 @@ function laundryApp() {
         this.notify(`${label} berhasil disimpan`);
       } catch (err) {
         if (this.isNetworkFailure(err)) {
-          this.applyLocalOrderPatch(order, patchPayload);
-          this.payModal.open = false;
-          this.notify(`${label} disimpan offline`);
+          this.notify('Koneksi terputus saat menyimpan. Cek ulang status nota sebelum mencoba lagi.', 'error');
         } else {
           this.notify(err.message, 'error');
         }
@@ -1441,6 +1435,7 @@ function laundryApp() {
         rack_number: this.editModal.rack_number,
         paid_amount: paidAmount,
         payment_method: paymentMethod,
+        correction_reason: (this.editModal.correction_reason || '').trim(),
         notes: updatedNotes
       };
     
