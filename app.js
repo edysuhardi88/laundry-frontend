@@ -1264,6 +1264,103 @@ function laundryApp() {
       const paid = Number(order.paid_amount) || 0;
       return Math.max(0, total - paid);
     },
+
+    paymentTypeLabel(payment, order = null) {
+      const type = String(payment?.payment_type || '').toUpperCase();
+      if (type === 'INITIAL') {
+        const amt = Number(payment?.amount) || 0;
+        const total = Number(order?.grand_total) || 0;
+        return total > 0 && amt >= total ? 'Bayar Penuh' : 'DP / Awal';
+      }
+      if (type === 'PARTIAL') return 'Bayar Sebagian';
+      if (type === 'SETTLEMENT') return 'Pelunasan';
+      if (type === 'CORRECTION') return 'Koreksi';
+      return 'Pembayaran';
+    },
+    
+    formatPaymentDate(rawDate) {
+      if (!rawDate) return '-';
+      const str = String(rawDate).trim();
+      const hasZone = /Z$|[+-]\d{2}:\d{2}$/.test(str);
+      const normalized = str.includes('T') ? str : str.replace(' ', 'T');
+      const d = new Date(normalized);
+      if (Number.isNaN(d.getTime())) return str.slice(0, 16);
+    
+      if (hasZone) {
+        return new Intl.DateTimeFormat('id-ID', {
+          timeZone: 'Asia/Makassar',
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit'
+        }).format(d);
+      }
+      const [datePart, timePart = ''] = normalized.split('T');
+      const [y, m, day] = datePart.split('-');
+      if (!y || !m || !day) return str.slice(0, 16);
+      return timePart ? `${day}/${m}/${y} ${timePart.slice(0, 5)}` : `${day}/${m}/${y}`;
+    },
+    
+    validOrderPayments(order) {
+      if (!order) return [];
+      const rows = Array.isArray(order.payments)
+        ? order.payments.filter((p) => String(p?.status || 'VALID').toUpperCase() === 'VALID')
+        : [];
+    
+      if (rows.length > 0) {
+        return rows.map((p) => ({
+          payment_id: p.payment_id || '',
+          amount: Number(p.amount) || 0,
+          payment_method: String(p.payment_method || '-').toUpperCase(),
+          payment_type: p.payment_type || 'PARTIAL',
+          label: this.paymentTypeLabel(p, order),
+          paid_at_label: this.formatPaymentDate(p.paid_at || order.created_at),
+          notes: p.notes || ''
+        }));
+      }
+    
+      // Cadangan bila order.payments belum ikut termuat dari GET /api/orders atau cache offline
+      const paid = Number(order.paid_amount) || 0;
+      if (paid <= 0) return [];
+      const total = Number(order.grand_total) || 0;
+      const method = String(order.payment_method || '-').toUpperCase();
+      return [{
+        payment_id: `SUM-${order.order_id || ''}`,
+        amount: paid,
+        payment_method: method === 'BELUM_BAYAR' ? '-' : method,
+        payment_type: 'INITIAL',
+        label: total > 0 && paid >= total ? 'Bayar Penuh' : 'Sudah Dibayar',
+        paid_at_label: this.formatPaymentDate(order.created_at),
+        notes: ''
+      }];
+    },
+    
+    voidedOrderPayments(order) {
+      if (!order || !Array.isArray(order.payments)) return [];
+      return order.payments
+        .filter((p) => String(p?.status || '').toUpperCase() === 'VOID')
+        .map((p) => ({
+          payment_id: p.payment_id || '',
+          amount: Number(p.amount) || 0,
+          payment_method: String(p.payment_method || '-').toUpperCase(),
+          paid_at_label: this.formatPaymentDate(p.paid_at),
+          void_reason: p.void_reason || '-'
+        }));
+    },
+    
+    paymentMethodSummaryText(order) {
+      const valid = this.validOrderPayments(order);
+      if (valid.length === 0) return 'BELUM BAYAR';
+    
+      const totals = {};
+      for (const p of valid) {
+        totals[p.payment_method] = (totals[p.payment_method] || 0) + p.amount;
+      }
+      const entries = Object.entries(totals);
+      if (entries.length === 1) return entries[0][0];
+      return entries.map(([method, amt]) => `${method} Rp ${this.formatNum(amt)}`).join(' + ');
+    },
     
     openPayModal(order) {
       const remaining = this.orderRemaining(order);
