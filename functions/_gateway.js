@@ -576,6 +576,7 @@ export async function handleGatewayRequest(request, env) {
           env.DB.prepare('DELETE FROM settings WHERE tenant_id = ?').bind(targetTenant),
           env.DB.prepare('DELETE FROM user_tenants WHERE tenant_id = ?').bind(targetTenant),
           env.DB.prepare('DELETE FROM tenants WHERE tenant_id = ?').bind(targetTenant)
+          env.DB.prepare('DELETE FROM order_payments WHERE tenant_id = ?').bind(targetTenant)
         ]);
 
         return jsonRes({ ok: true, code: 200, data: { deleted: true } }, 200, env);
@@ -841,7 +842,8 @@ export async function handleGatewayRequest(request, env) {
         const { results } = await env.DB.prepare('SELECT * FROM orders WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ?')
           .bind(tenantId, limit)
           .all();
-        return jsonRes({ ok: true, code: 200, data: results.map(formatOrderRow) }, 200, env);
+        const data = await attachPaymentsToOrders(env, tenantId, results || []);
+        return jsonRes({ ok: true, code: 200, data }, 200, env);
       }
 
       if (path === '/api/customers') {
@@ -1190,6 +1192,16 @@ export async function handleGatewayRequest(request, env) {
           }
         }, 200, env);
       }
+    }
+
+    if (method === 'POST' || method === 'PATCH') {
+      let payload = {};
+      try {
+        payload = await request.json();
+      } catch {
+        return jsonRes({ ok: false, error: 'Format JSON tidak valid.' }, 400, env);
+      }
+      if (!payload || typeof payload !== 'object') payload = {};
       
       // --- BUAT ORDER BARU + FOTO CUCIAN ---
       if (method === 'POST' && path === '/api/orders') {
