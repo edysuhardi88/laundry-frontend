@@ -1485,7 +1485,7 @@ function laundryApp() {
     buildPaymentText58mm(order, width = 32) {
       const line = '-'.repeat(width);
       const valid = this.validOrderPayments(order);
-      const paidAmount = Math.min(grandTotal, Math.max(0, Number(payload.paid_amount) || 0));
+      const paidAmount = Number(order.paid_amount) || 0;
       const grandTotal = Number(order?.grand_total) || 0;
       const remaining = this.orderRemaining(order);
       const statusLabel = String(
@@ -1859,7 +1859,7 @@ function laundryApp() {
         .join('\n');
     
       const grandTotal = Number(order.grand_total) || 0;
-      const paidAmount = Math.min(grandTotal, Math.max(0, Number(payload.paid_amount) || 0));
+      const paidAmount = Number(order.paid_amount) || 0;
       const sisa = Math.max(0, grandTotal - paidAmount);
       const trackUrl = `${window.location.origin}/?track=${this.tenantId}/${order.order_id}`;
     
