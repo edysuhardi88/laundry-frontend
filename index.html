@@ -157,50 +157,54 @@
       margin: 10mm;
     }
     
+    #print-area {
+      display: none;
+    }
+    
     @media print {
       html,
       body {
+        display: block !important;
         width: auto !important;
         height: auto !important;
+        min-height: 0 !important;
         margin: 0 !important;
         padding: 0 !important;
         background: #ffffff !important;
         overflow: visible !important;
       }
     
-      /* Pastikan elemen pembungkus/modal tidak memotong bagian atas atau kanan */
-      .print-receipt-box,
-      .print-receipt-box * {
-        position: static !important;
-        max-height: none !important;
-        height: auto !important;
-        overflow: visible !important;
-        box-shadow: none !important;
+      body > :not(#print-area) {
+        display: none !important;
       }
     
-      .print-receipt-box {
+      #print-area {
+        display: block !important;
         width: 100% !important;
         max-width: 128mm !important;
         margin: 0 auto !important;
-        padding: 6mm !important;
-        border: 1px solid #e2e8f0 !important;
+        padding: 5mm !important;
+        border: 1px solid #cbd5e1 !important;
         border-radius: 6px !important;
         box-sizing: border-box !important;
         background: #ffffff !important;
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
       }
     
-      /* Sesuaikan teks monospace dan cegah tautan panjang keluar batas */
-      .print-receipt-text {
+      #print-area pre {
+        margin: 0 !important;
         width: 100% !important;
         font-family: 'Courier New', Courier, monospace !important;
-        font-size: 11pt !important;
-        line-height: 1.45 !important;
+        font-size: 9.5pt !important;
+        line-height: 1.35 !important;
+        color: #0f172a !important;
         white-space: pre-wrap !important;
         word-break: break-word !important;
         overflow-wrap: anywhere !important;
-        margin: 0 !important;
       }
     }
+    
   </style>
 </head>
 <body class="bg-[#F8FAFC] text-slate-800 antialiased select-none overflow-x-hidden" x-data="laundryApp()" x-init="init()">
@@ -3061,5 +3065,8 @@
       window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js'));
     }
   </script>
+
+  <div id="print-area"></div>
+  
 </body>
 </html>
