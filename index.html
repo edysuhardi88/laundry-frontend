@@ -152,18 +152,17 @@
       #print-area { position: fixed; left: 0; top: 0; width: 58mm; font-size: 11px; }
     }
 
-    @page {
-      size: A5 portrait;
-      margin: 10mm;
-    }
-    
     #print-area {
       display: none;
     }
     
+    @page a5_receipt {
+      size: A5 portrait;
+      margin: 10mm;
+    }
+    
     @media print {
-      html,
-      body {
+      body.print-mode-a5 {
         display: block !important;
         width: auto !important;
         height: auto !important;
@@ -174,12 +173,13 @@
         overflow: visible !important;
       }
     
-      body > :not(#print-area) {
+      body.print-mode-a5 > :not(#print-area) {
         display: none !important;
       }
     
-      #print-area {
+      body.print-mode-a5 #print-area {
         display: block !important;
+        page: a5_receipt;
         width: 100% !important;
         max-width: 128mm !important;
         margin: 0 auto !important;
@@ -192,7 +192,7 @@
         page-break-inside: avoid !important;
       }
     
-      #print-area pre {
+      body.print-mode-a5 #print-area pre {
         margin: 0 !important;
         width: 100% !important;
         font-family: 'Courier New', Courier, monospace !important;
@@ -2975,7 +2975,7 @@
                   class="bg-[#5B21B6] hover:bg-[#4C1D95] text-white font-semibold py-2.5 rounded-xl text-xs transition">
             Cetak Bluetooth (RawBT)
           </button>
-          <button type="button" @click="window.print()"
+          <button type="button" @click="window.printReceiptA5()"
                   class="bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold py-2.5 rounded-xl text-xs transition">
             Print Biasa / PDF
           </button>
@@ -3067,6 +3067,34 @@
   </script>
 
   <div id="print-area"></div>
+  <script>
+    window.printReceiptA5 = function () {
+      const src = document.getElementById('receipt-content');
+      const area = document.getElementById('print-area');
+      if (!src || !area) {
+        alert('Elemen struk belum ditemukan. Pastikan id="receipt-content" sudah terpasang.');
+        return;
+      }
+  
+      const rawText = src.tagName === 'PRE' ? src.textContent : src.innerText;
+      if (!String(rawText || '').trim()) {
+        alert('Isi struk masih kosong.');
+        return;
+      }
+  
+      area.innerHTML = '';
+      const pre = document.createElement('pre');
+      pre.textContent = String(rawText).replace(/^\n+|\n+$/g, '');
+      area.appendChild(pre);
+  
+      const cleanup = function () {
+        document.body.classList.remove('print-mode-a5');
+      };
+      window.addEventListener('afterprint', cleanup, { once: true });
+      document.body.classList.add('print-mode-a5');
+      window.print();
+    };
+  </script>
   
 </body>
 </html>
