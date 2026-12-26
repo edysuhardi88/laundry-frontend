@@ -3404,18 +3404,3 @@ function laundryApp() {
     }
   };
 }
-
-window.printReceiptA5 = function () {
-  const src = document.getElementById('receipt-content');
-  const area = document.getElementById('print-area');
-
-  if (src && area) {
-    const rawText = src.tagName === 'PRE' ? src.textContent : src.innerText;
-    area.innerHTML = '';
-    const pre = document.createElement('pre');
-    pre.textContent = String(rawText || '').replace(/^\n+|\n+$/g, '');
-    area.appendChild(pre);
-  }
-
-  window.print();
-};
