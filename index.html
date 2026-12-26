@@ -2943,6 +2943,7 @@
       <!-- Pratinjau struk 58mm (tetap <pre> agar RawBT & Print PDF tetap rapi) -->
       <pre id="print-area" class="bg-[#F8FAFC] border border-slate-200 p-2.5 rounded-xl text-[10px] sm:text-[11px] font-mono leading-snug w-fit max-w-full mx-auto overflow-auto max-h-64"
            x-text="receiptModal.text58mm"></pre>
+      <pre id="receipt-content" class="font-mono text-xs whitespace-pre-wrap ..." x-text="..."></pre>
 
       <!-- Ringkasan metode campuran & riwayat VOID: hanya di layar, di luar #print-area -->
       <div x-show="validOrderPayments(receiptModal.order).length > 1"
