@@ -1243,7 +1243,8 @@
                         </svg>
                       </span>
                       <input type="tel" x-model="pos.customer_wa" @input.debounce.300ms="searchCustomerAuto"
-                             placeholder="081234567890"
+                             @blur="searchCustomerAuto"
+                              placeholder="081234567890"
                              class="w-full h-10 pl-8 pr-2.5 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#6D28D9]/15 focus:border-[#6D28D9]" />
                     </div>
                   </div>
@@ -1253,6 +1254,9 @@
                     </label>
                     <input type="text" x-model="pos.customer_name" placeholder="Ibu Sari"
                            class="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#6D28D9]/15 focus:border-[#6D28D9]" />
+                    <p x-show="posAutoFilledWa" class="text-[10px] font-semibold text-[#0D9488] mt-1">
+                      Pelanggan lama terdeteksi otomatis
+                    </p>
                   </div>
                 </div>
 
