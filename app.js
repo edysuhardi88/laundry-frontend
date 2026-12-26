@@ -1153,6 +1153,116 @@ function laundryApp() {
       }
     },
 
+    posServiceQuery: '',
+    posPromoOpen: false,
+    posExtraOpen: false,
+    
+    get filteredPosServices() {
+      const q = String(this.posServiceQuery || '').trim().toLowerCase();
+      const list = this.activeServices || [];
+      return q ? list.filter((s) => String(s.name || '').toLowerCase().includes(q)) : list;
+    },
+    
+    get selectedPosUnit() {
+      const srv = (this.activeServices || []).find((s) => s.service_id === this.pos.selectedServiceId);
+      return srv?.unit || 'kg';
+    },
+    
+    get todayPosStats() {
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Makassar' });
+      let revenue = 0;
+      let count = 0;
+      let ready = 0;
+      for (const o of (this.orders || [])) {
+        if (o.laundry_status === 'SIAP_AMBIL') ready++;
+        if (o.laundry_status === 'BATAL') continue;
+        const d = o.created_at
+          ? new Date(o.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Makassar' })
+          : '';
+        if (d === today) {
+          count++;
+          revenue += Number(o.grand_total) || 0;
+        }
+      }
+      return { revenue, count, ready };
+    },
+    
+    get posRemainingDue() {
+      if (this.pos.payment_method === 'BELUM_BAYAR') return Number(this.posGrandTotal) || 0;
+      return Math.max(0, (Number(this.posGrandTotal) || 0) - (Number(this.pos.paid_amount) || 0));
+    },
+    
+    isInCart(serviceId) {
+      return (this.pos.cart || []).some((i) => i.service_id === serviceId);
+    },
+    
+    pickPosService(srv) {
+      this.pos.selectedServiceId = srv.service_id;
+      const existing = (this.pos.cart || []).find((i) => i.service_id === srv.service_id);
+      if (existing) {
+        this.pos.qty = Number(existing.qty) || 1;
+      } else {
+        this.pos.qty = 1;
+        this.pos.cart.push({
+          service_id: srv.service_id,
+          name: srv.name,
+          unit: srv.unit,
+          price: Number(srv.price) || 0,
+          qty: 1,
+          total: Number(srv.price) || 0
+        });
+      }
+      if (typeof this.syncPosPaidAmount === 'function') this.syncPosPaidAmount();
+    },
+    
+    applyPosQty(rawVal) {
+      const srv = (this.activeServices || []).find((s) => s.service_id === this.pos.selectedServiceId);
+      if (!srv) return;
+      let qty = parseFloat(String(rawVal).replace(',', '.'));
+      if (!Number.isFinite(qty)) return;
+      qty = Math.round(qty * 10) / 10;
+    
+      if (qty <= 0) {
+        const idx = (this.pos.cart || []).findIndex((i) => i.service_id === srv.service_id);
+        if (idx >= 0) this.removeFromCart(idx);
+        this.pos.qty = 0;
+      } else {
+        this.pos.qty = qty;
+        const total = Math.round(qty * (Number(srv.price) || 0));
+        const existing = (this.pos.cart || []).find((i) => i.service_id === srv.service_id);
+        if (existing) {
+          existing.qty = qty;
+          existing.total = total;
+        } else {
+          this.pos.cart.push({
+            service_id: srv.service_id,
+            name: srv.name,
+            unit: srv.unit,
+            price: Number(srv.price) || 0,
+            qty,
+            total
+          });
+        }
+      }
+      if (typeof this.syncPosPaidAmount === 'function') this.syncPosPaidAmount();
+    },
+    
+    stepPosQty(direction) {
+      const step = String(this.selectedPosUnit).toLowerCase() === 'kg' ? 0.5 : 1;
+      const cur = Number(this.pos.qty) || 0;
+      const next = Math.max(0, Math.round((cur + (direction > 0 ? step : -step)) * 10) / 10);
+      this.applyPosQty(next);
+    },
+    
+    selectPosPaymentMethod(method) {
+      this.pos.payment_method = method;
+      this.onPaymentMethodChange();
+    },
+    
+    setQuickCash(amount) {
+      this.pos.paid_amount = Number(amount) || 0;
+    },
+
     // --- ANTREAN & UPDATE STATUS ---
     get filteredOrders() {
       return this.orders.filter((o) => {
