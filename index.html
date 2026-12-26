@@ -1572,19 +1572,19 @@
                   </button>
 
                   <div x-show="posExtraOpen" class="pt-2.5 space-y-2.5">
-                    <div class="grid grid-cols-2 gap-2.5">
+                    <div class="grid grid-cols-2 gap-2.5 items-start">
                       <div class="min-w-0">
-                        <div class="flex items-center justify-between mb-1">
-                          <label class="text-[11px] text-slate-500">Diskon Manual</label>
-                          <div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-[10px]">
+                        <div class="h-6 flex items-center justify-between gap-1 mb-1">
+                          <label class="text-[11px] text-slate-500 whitespace-nowrap truncate">Diskon Manual</label>
+                          <div class="inline-flex shrink-0 rounded-lg bg-slate-100 p-0.5 text-[10px] leading-none">
                             <button type="button" @click="setDiscountType('FIXED')"
                                     :disabled="Boolean(pos.applied_promo)"
                                     :class="pos.discount_type === 'FIXED' ? 'bg-white text-[#5B21B6] font-bold shadow-sm' : 'text-slate-500'"
-                                    class="px-1.5 py-0.5 rounded-md disabled:opacity-50">Rp</button>
+                                    class="px-1.5 py-1 rounded-md disabled:opacity-50">Rp</button>
                             <button type="button" @click="setDiscountType('PERCENT')"
                                     :disabled="Boolean(pos.applied_promo)"
                                     :class="pos.discount_type === 'PERCENT' ? 'bg-white text-[#5B21B6] font-bold shadow-sm' : 'text-slate-500'"
-                                    class="px-1.5 py-0.5 rounded-md disabled:opacity-50">%</button>
+                                    class="px-1.5 py-1 rounded-md disabled:opacity-50">%</button>
                           </div>
                         </div>
                         <input type="number" min="0" :max="pos.discount_type === 'PERCENT' ? 100 : undefined"
@@ -1592,15 +1592,18 @@
                                :disabled="Boolean(pos.applied_promo)"
                                @input="syncPosPaidAmount()"
                                :placeholder="pos.discount_type === 'PERCENT' ? '0 - 100' : '0'"
-                               class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:border-[#6D28D9]" />
+                               class="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:border-[#6D28D9]" />
                         <p x-show="!pos.applied_promo && posDiscountAmount > 0"
                            class="text-[10px] font-semibold text-[#0D9488] mt-0.5"
                            x-text="`Potongan: -Rp ${formatNum(posDiscountAmount)}`"></p>
                       </div>
+                    
                       <div class="min-w-0">
-                        <label class="block text-[11px] text-slate-500 mb-1">Nomor Rak / Keranjang</label>
+                        <div class="h-6 flex items-center mb-1">
+                          <label class="text-[11px] text-slate-500 whitespace-nowrap truncate">Nomor Rak / Keranjang</label>
+                        </div>
                         <input type="text" x-model="pos.rack_number" placeholder="Rak A-01"
-                               class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-[#6D28D9]" />
+                               class="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-[#6D28D9]" />
                       </div>
                     </div>
 
