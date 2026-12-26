@@ -1,3 +1,5 @@
+let _reportTrendChart = null;
+let _reportExpensePieChart = null;
 const DEFAULT_API_URL = window.location.origin;
 
 function laundryApp() {
@@ -14,6 +16,10 @@ function laundryApp() {
     isSyncing: false,
     outboxQueue: [],
     lastSyncedAt: '',
+
+    swVersion: 'unknown',
+    lastSyncAt: '',
+    _heartbeatTimer: null,
 
     // Navigasi & UI State
     view: 'login', // login | pos | orders | expenses | report | admin | track
@@ -51,18 +57,27 @@ function laundryApp() {
     },
 
     // State Antrean & Modal Update
+    payModal: {
+    open: false,
+    order: null,
+    amount: '',
+    payment_method: 'TUNAI'
+    },
     orderFilter: 'ALL',
     orderSearch: '',
     editModal: {
       open: false,
       order: null,
-      laundry_status: '',
+      laundry_status: 'ANTRI',
       rack_number: '',
       paid_amount: 0,
-      payment_method: 'TUNAI',
+      payment_method: 'BELUM_BAYAR',
+      original_paid: 0,
+      original_method: 'BELUM_BAYAR',
+      correction_reason: '',
       notes: ''
     },
-
+    
     // Modal Struk (Preview + RawBT + WA)
     receiptModal: {
       open: false,
@@ -124,8 +139,17 @@ function laundryApp() {
     cloneForm: { target_tenant_id: 'all', copy_services: true, copy_promos: true },
     superGroups: [],
     reportTrendMode: 'daily',
+    reportSubTab: 'summary',
+    showBranchCompare: false,
+    showReceivablesModal: false,
+    reportActivePreset: 'this_month',
     trendChartInstance: null,
     expenseChartInstance: null,
+    deferredInstallPrompt: null,
+    showInstallBanner: false,
+    showInstallGuide: false,
+    isStandaloneApp: false,
+    isInAppBrowser: false,
 
     // State Kelola (Owner)
     adminTab: 'services',
@@ -144,6 +168,15 @@ function laundryApp() {
     superSecretInput: '',
     showSuperKey: false,
     superTab: 'tenants', // tenants | users
+    expectedSwVersion: 'laundrypos-offline-v9',
+    monitorFilterTenant: '',
+    monitorData: {
+      heartbeats: [],
+      errors: [],
+      error_counts_24h: [],
+      server_time: ''
+    },
+    monitorLoading: false,
     superSearch: '',
     superTenantFilter: 'ALL',
     superTenants: [],
@@ -239,6 +272,7 @@ function laundryApp() {
           this.refreshAccessibleTenants();
         }
       }
+      this.initInstallPrompt();
     },
 
     notify(msg, type = 'success') {
@@ -410,6 +444,7 @@ function laundryApp() {
         ...action
       });
       this.saveOutboxToStorage();
+      if (navigator.onLine) this.sendHeartbeat();
     },
 
     async syncOutbox() {
@@ -470,14 +505,91 @@ function laundryApp() {
           this.saveLocalCache();
           this.notify(`${syncedCount} data offline berhasil disinkronkan ke server!`);
           await this.bootstrapData(true);
+          this.lastSyncAt = new Date().toISOString();
+          this.sendHeartbeat();
         }
+          
       } catch (err) {
         if (!this.isNetworkFailure(err)) {
           this.notify(`Sinkronisasi tertunda: ${err.message}`, 'error');
         }
+        // Di dalam catch (err) milik syncOutbox(), saat koneksi online tetapi sinkronisasi gagal:
+        if (navigator.onLine) {
+          window.__laundryMonitor?.report('api_sync', err?.message || 'Gagal sinkronisasi outbox', err?.stack || '');
+          this.sendHeartbeat();
+        }
       } finally {
         this.isSyncing = false;
       }
+    },
+
+    async detectSwVersion() {
+      try {
+        const controller = navigator.serviceWorker && navigator.serviceWorker.controller;
+        if (controller) {
+          const reply = await new Promise((resolve) => {
+            const channel = new MessageChannel();
+            const timer = setTimeout(() => resolve(''), 1000);
+            channel.port1.onmessage = (event) => {
+              clearTimeout(timer);
+              resolve(event.data?.version || '');
+            };
+            controller.postMessage({ type: 'GET_SW_VERSION' }, [channel.port2]);
+          });
+          if (reply) {
+            this.swVersion = reply;
+            return reply;
+          }
+        }
+        if (window.caches) {
+          const keys = await caches.keys();
+          const swKeys = keys.filter((k) => k.startsWith('laundrypos-offline-')).sort();
+          if (swKeys.length) {
+            this.swVersion = swKeys[swKeys.length - 1];
+            return this.swVersion;
+          }
+        }
+      } catch {}
+      this.swVersion = 'unregistered';
+      return this.swVersion;
+    },
+
+    async sendHeartbeat() {
+      if (!navigator.onLine || !this.tenantId) return;
+      try {
+        await this.detectSwVersion();
+        const deviceId = window.__laundryMonitor?.getDeviceId?.() || 'dev-unknown';
+        window.__laundryMonitor?.setContext({
+          tenantId: String(this.tenantId).toLowerCase(),
+          swVersion: this.swVersion
+        });
+        window.__laundryMonitor?.flush?.();
+
+        const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
+        await this.apiFetch('/api/telemetry/heartbeat', {
+          method: 'POST',
+          body: JSON.stringify({
+            device_id: deviceId,
+            device_label: isMobile ? 'Perangkat Mobile' : 'Komputer Kasir',
+            user_name: this.user?.full_name || this.user?.name || this.user?.username || '',
+            sw_version: this.swVersion,
+            outbox_count: Array.isArray(this.outboxQueue) ? this.outboxQueue.length : 0,
+            last_sync_at: this.lastSyncAt || ''
+          })
+        });
+      } catch {
+        // Sengaja diabaikan agar monitoring tidak pernah menghambat transaksi kasir
+      }
+    },
+
+    startHeartbeatLoop() {
+      this.sendHeartbeat();
+      if (this._heartbeatTimer) clearInterval(this._heartbeatTimer);
+      this._heartbeatTimer = setInterval(() => {
+        if (document.visibilityState === 'visible' && navigator.onLine) {
+          this.sendHeartbeat();
+        }
+      }, 15 * 60 * 1000);
     },
 
     // --- MUAT DATA AWAL (CACHE-FIRST + BACKGROUND SYNC) ---
@@ -519,6 +631,7 @@ function laundryApp() {
         const firstActive = this.services.find((s) => s.is_active === true || String(s.is_active).toUpperCase() === 'TRUE');
         if (firstActive && !this.pos.selectedServiceId) {
           this.pos.selectedServiceId = firstActive.service_id;
+          this.startHeartbeatLoop();
         }
       } catch (err) {
         if (!this.isNetworkFailure(err)) {
@@ -1040,116 +1153,6 @@ function laundryApp() {
       }
     },
 
-    posServiceQuery: '',
-    posPromoOpen: false,
-    posExtraOpen: false,
-    
-    get filteredPosServices() {
-      const q = String(this.posServiceQuery || '').trim().toLowerCase();
-      const list = this.activeServices || [];
-      return q ? list.filter((s) => String(s.name || '').toLowerCase().includes(q)) : list;
-    },
-    
-    get selectedPosUnit() {
-      const srv = (this.activeServices || []).find((s) => s.service_id === this.pos.selectedServiceId);
-      return srv?.unit || 'kg';
-    },
-    
-    get todayPosStats() {
-      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Makassar' });
-      let revenue = 0;
-      let count = 0;
-      let ready = 0;
-      for (const o of (this.orders || [])) {
-        if (o.laundry_status === 'SIAP_AMBIL') ready++;
-        if (o.laundry_status === 'BATAL') continue;
-        const d = o.created_at
-          ? new Date(o.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Makassar' })
-          : '';
-        if (d === today) {
-          count++;
-          revenue += Number(o.grand_total) || 0;
-        }
-      }
-      return { revenue, count, ready };
-    },
-    
-    get posRemainingDue() {
-      if (this.pos.payment_method === 'BELUM_BAYAR') return Number(this.posGrandTotal) || 0;
-      return Math.max(0, (Number(this.posGrandTotal) || 0) - (Number(this.pos.paid_amount) || 0));
-    },
-    
-    isInCart(serviceId) {
-      return (this.pos.cart || []).some((i) => i.service_id === serviceId);
-    },
-    
-    pickPosService(srv) {
-      this.pos.selectedServiceId = srv.service_id;
-      const existing = (this.pos.cart || []).find((i) => i.service_id === srv.service_id);
-      if (existing) {
-        this.pos.qty = Number(existing.qty) || 1;
-      } else {
-        this.pos.qty = 1;
-        this.pos.cart.push({
-          service_id: srv.service_id,
-          name: srv.name,
-          unit: srv.unit,
-          price: Number(srv.price) || 0,
-          qty: 1,
-          total: Number(srv.price) || 0
-        });
-      }
-      if (typeof this.syncPosPaidAmount === 'function') this.syncPosPaidAmount();
-    },
-    
-    applyPosQty(rawVal) {
-      const srv = (this.activeServices || []).find((s) => s.service_id === this.pos.selectedServiceId);
-      if (!srv) return;
-      let qty = parseFloat(String(rawVal).replace(',', '.'));
-      if (!Number.isFinite(qty)) return;
-      qty = Math.round(qty * 10) / 10;
-    
-      if (qty <= 0) {
-        const idx = (this.pos.cart || []).findIndex((i) => i.service_id === srv.service_id);
-        if (idx >= 0) this.removeFromCart(idx);
-        this.pos.qty = 0;
-      } else {
-        this.pos.qty = qty;
-        const total = Math.round(qty * (Number(srv.price) || 0));
-        const existing = (this.pos.cart || []).find((i) => i.service_id === srv.service_id);
-        if (existing) {
-          existing.qty = qty;
-          existing.total = total;
-        } else {
-          this.pos.cart.push({
-            service_id: srv.service_id,
-            name: srv.name,
-            unit: srv.unit,
-            price: Number(srv.price) || 0,
-            qty,
-            total
-          });
-        }
-      }
-      if (typeof this.syncPosPaidAmount === 'function') this.syncPosPaidAmount();
-    },
-    
-    stepPosQty(direction) {
-      const step = String(this.selectedPosUnit).toLowerCase() === 'kg' ? 0.5 : 1;
-      const cur = Number(this.pos.qty) || 0;
-      const next = Math.max(0, Math.round((cur + (direction > 0 ? step : -step)) * 10) / 10);
-      this.applyPosQty(next);
-    },
-    
-    selectPosPaymentMethod(method) {
-      this.pos.payment_method = method;
-      this.onPaymentMethodChange();
-    },
-    
-    setQuickCash(amount) {
-      this.pos.paid_amount = Number(amount) || 0;
-    },
-
     // --- ANTREAN & UPDATE STATUS ---
     get filteredOrders() {
       return this.orders.filter((o) => {
@@ -1255,48 +1258,355 @@ function laundryApp() {
       }
     },
 
+    orderRemaining(order) {
+      if (!order) return 0;
+      const total = Number(order.grand_total) || 0;
+      const paid = Number(order.paid_amount) || 0;
+      return Math.max(0, total - paid);
+    },
+
+    paymentTypeLabel(payment, order = null) {
+      const type = String(payment?.payment_type || '').toUpperCase();
+      if (type === 'INITIAL') {
+        const amt = Number(payment?.amount) || 0;
+        const total = Number(order?.grand_total) || 0;
+        return total > 0 && amt >= total ? 'Bayar Penuh' : 'DP / Awal';
+      }
+      if (type === 'PARTIAL') return 'Bayar Sebagian';
+      if (type === 'SETTLEMENT') return 'Pelunasan';
+      if (type === 'CORRECTION') return 'Koreksi';
+      return 'Pembayaran';
+    },
+    
+    formatPaymentDate(rawDate) {
+      if (!rawDate) return '-';
+      const str = String(rawDate).trim();
+      const hasZone = /Z$|[+-]\d{2}:\d{2}$/.test(str);
+      const normalized = str.includes('T') ? str : str.replace(' ', 'T');
+      const d = new Date(normalized);
+      if (Number.isNaN(d.getTime())) return str.slice(0, 16);
+    
+      if (hasZone) {
+        return new Intl.DateTimeFormat('id-ID', {
+          timeZone: 'Asia/Makassar',
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit'
+        }).format(d);
+      }
+      const [datePart, timePart = ''] = normalized.split('T');
+      const [y, m, day] = datePart.split('-');
+      if (!y || !m || !day) return str.slice(0, 16);
+      return timePart ? `${day}/${m}/${y} ${timePart.slice(0, 5)}` : `${day}/${m}/${y}`;
+    },
+    
+    validOrderPayments(order) {
+      if (!order) return [];
+      const rows = Array.isArray(order.payments)
+        ? order.payments.filter((p) => String(p?.status || 'VALID').toUpperCase() === 'VALID')
+        : [];
+    
+      if (rows.length > 0) {
+        return rows.map((p) => ({
+          payment_id: p.payment_id || '',
+          amount: Number(p.amount) || 0,
+          payment_method: String(p.payment_method || '-').toUpperCase(),
+          payment_type: p.payment_type || 'PARTIAL',
+          label: this.paymentTypeLabel(p, order),
+          paid_at_label: this.formatPaymentDate(p.paid_at || order.created_at),
+          notes: p.notes || ''
+        }));
+      }
+    
+      // Cadangan bila order.payments belum ikut termuat dari GET /api/orders atau cache offline
+      const paid = Number(order.paid_amount) || 0;
+      if (paid <= 0) return [];
+      const total = Number(order.grand_total) || 0;
+      const method = String(order.payment_method || '-').toUpperCase();
+      return [{
+        payment_id: `SUM-${order.order_id || ''}`,
+        amount: paid,
+        payment_method: method === 'BELUM_BAYAR' ? '-' : method,
+        payment_type: 'INITIAL',
+        label: total > 0 && paid >= total ? 'Bayar Penuh' : 'Sudah Dibayar',
+        paid_at_label: this.formatPaymentDate(order.created_at),
+        notes: ''
+      }];
+    },
+    
+    voidedOrderPayments(order) {
+      if (!order || !Array.isArray(order.payments)) return [];
+      return order.payments
+        .filter((p) => String(p?.status || '').toUpperCase() === 'VOID')
+        .map((p) => ({
+          payment_id: p.payment_id || '',
+          amount: Number(p.amount) || 0,
+          payment_method: String(p.payment_method || '-').toUpperCase(),
+          paid_at_label: this.formatPaymentDate(p.paid_at),
+          void_reason: p.void_reason || '-'
+        }));
+    },
+    
+    paymentMethodSummaryText(order) {
+      const valid = this.validOrderPayments(order);
+      if (valid.length === 0) return 'BELUM BAYAR';
+    
+      const totals = {};
+      for (const p of valid) {
+        totals[p.payment_method] = (totals[p.payment_method] || 0) + p.amount;
+      }
+      const entries = Object.entries(totals);
+      if (entries.length === 1) return entries[0][0];
+      return entries.map(([method, amt]) => `${method} Rp ${this.formatNum(amt)}`).join(' + ');
+    },
+
+    padReceiptLine(left, right, width = 32) {
+      const l = String(left ?? '');
+      const r = String(right ?? '');
+      if (l.length + r.length + 1 <= width) {
+        return l + ' '.repeat(width - l.length - r.length) + r;
+      }
+      const maxLeft = Math.max(1, width - r.length - 1);
+      return `${l.slice(0, maxLeft)} ${r}`;
+    },
+    
+    buildPaymentText58mm(order, width = 32) {
+      const line = '-'.repeat(width);
+      const valid = this.validOrderPayments(order);
+      const paidAmount = Number(order?.paid_amount) || 0;
+      const grandTotal = Number(order?.grand_total) || 0;
+      const remaining = this.orderRemaining(order);
+      const statusLabel = String(
+        order?.payment_status || (paidAmount >= grandTotal && grandTotal > 0 ? 'LUNAS' : paidAmount > 0 ? 'DP' : 'BELUM_LUNAS')
+      ).replace('_', ' ');
+    
+      const uniqueMethods = [...new Set(valid.map((p) => p.payment_method).filter((m) => m && m !== '-'))];
+      const methodText = uniqueMethods.length > 0 ? uniqueMethods.join(' + ') : 'BELUM BAYAR';
+    
+      const rows = [line, 'Rincian Pembayaran:'];
+    
+      if (valid.length === 0) {
+        rows.push('Belum ada pembayaran');
+      } else {
+        for (const p of valid) {
+          const dateStr = String(p.paid_at_label || '-').replace(',', '');
+          rows.push(`${dateStr} (${p.payment_method})`.slice(0, width));
+          rows.push(this.padReceiptLine(p.label, `Rp ${this.formatNum(p.amount)}`, width));
+        }
+      }
+    
+      rows.push(line);
+      if (`Metode ${methodText}`.length <= width) {
+        rows.push(this.padReceiptLine('Metode', methodText, width));
+      } else {
+        rows.push('Metode:');
+        rows.push(methodText.slice(0, width));
+      }
+      rows.push(this.padReceiptLine('Total Dibayar', `Rp ${this.formatNum(paidAmount)}`, width));
+      if (remaining > 0) {
+        rows.push(this.padReceiptLine('Sisa Tagihan', `Rp ${this.formatNum(remaining)}`, width));
+      }
+      rows.push(this.padReceiptLine('Status', statusLabel, width));
+    
+      return rows.join('\n');
+    },
+    
+    openPayModal(order) {
+      const remaining = this.orderRemaining(order);
+      if (remaining <= 0) {
+        this.notify('Tagihan ini sudah lunas');
+        return;
+      }
+      this.payModal = {
+        open: true,
+        order,
+        amount: remaining,
+        payment_method: order.payment_method && order.payment_method !== 'BELUM_BAYAR'
+          ? order.payment_method
+          : 'TUNAI'
+      };
+    },
+    
+    async saveOrderPayment() {
+      if (this.loading || !this.payModal.order) return;
+    
+      const order = this.payModal.order;
+      const remaining = this.orderRemaining(order);
+      const rawAmount = this.payModal.amount;
+    
+      if (rawAmount === '' || rawAmount === null || rawAmount === undefined) {
+        this.notify('Nominal pembayaran wajib diisi', 'error');
+        return;
+      }
+    
+      const addAmount = Number(rawAmount);
+      if (!Number.isFinite(addAmount) || !Number.isInteger(addAmount) || addAmount <= 0) {
+        this.notify('Nominal pembayaran harus berupa angka bulat lebih dari 0', 'error');
+        return;
+      }
+      if (addAmount > remaining) {
+        this.notify(`Nominal melebihi sisa tagihan (Rp ${this.formatNum(remaining)})`, 'error');
+        return;
+      }
+    
+      const method = this.payModal.payment_method;
+      if (!['TUNAI', 'QRIS', 'TRANSFER'].includes(method)) {
+        this.notify('Pilih metode pembayaran yang valid', 'error');
+        return;
+      }
+    
+      const label = addAmount === remaining ? 'Pelunasan' : 'Bayar sebagian';
+      const actor = this.user?.name || this.user?.username || this.user?.role || 'Kasir';
+    
+      // [DIUBAH] 1. Buat ID transaksi unik untuk mencegah dobel bayar
+      const clientPaymentId = (window.crypto && crypto.randomUUID)
+        ? crypto.randomUUID()
+        : `PAY-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    
+      // [DIUBAH] 2. Ganti patchPayload -> payPayload (nominal transaksi baru saja)
+      const payPayload = {
+        order_id: order.order_id,
+        amount: addAmount,
+        payment_method: method,
+        client_payment_id: clientPaymentId,
+        paid_at: new Date().toISOString(),
+        notes: `${label} oleh ${actor}`
+      };
+    
+      // [DIUBAH] 3. Tahan pelunasan offline sampai antrean sync mendukung POST /api/orders/payments
+      if (!navigator.onLine || String(payPayload.order_id).startsWith('OFF-')) {
+        this.notify('Pelunasan perlu koneksi online dan nota yang sudah tersinkron.', 'error');
+        return;
+      }
+    
+      this.loading = true;
+      try {
+        // [DIUBAH] 4. Kirim ke endpoint ledger baru
+        const updated = await this.apiFetch('/api/orders/payments', {
+          method: 'POST',
+          body: JSON.stringify(payPayload)
+        });
+        Object.assign(order, updated, { _offline: false });
+        this.saveLocalCache();
+        this.payModal.open = false;
+        this.notify(`${label} berhasil disimpan`);
+      } catch (err) {
+        if (this.isNetworkFailure(err)) {
+          this.notify('Koneksi terputus saat menyimpan. Cek ulang status nota sebelum mencoba lagi.', 'error');
+        } else {
+          this.notify(err.message, 'error');
+        }
+      } finally {
+        this.loading = false;
+      }
+    },
+    
     openEditOrder(order) {
+      const paid = Number(order.paid_amount) || 0;
+      const method = order.payment_method || (paid > 0 ? 'TUNAI' : 'BELUM_BAYAR');
       this.editModal = {
         open: true,
         order,
         laundry_status: order.laundry_status,
         rack_number: order.rack_number || '',
-        paid_amount: Number(order.paid_amount) || 0,
-        payment_method: order.payment_method || 'TUNAI',
+        paid_amount: paid,
+        payment_method: method,
+        original_paid: paid,
+        original_method: method,
+        correction_reason: '',
         notes: order.notes || ''
       };
     },
-
+    
     async saveOrderUpdate() {
+      if (this.loading || !this.editModal.order) return;
+    
+      const order = this.editModal.order;
+      const isOwner = this.user?.role === 'OWNER';
+      let paidAmount = this.editModal.original_paid;
+      let paymentMethod = this.editModal.original_method;
+      let updatedNotes = (this.editModal.notes || '').trim();
+    
+      if (isOwner) {
+        const rawPaid = this.editModal.paid_amount;
+        if (rawPaid === '' || rawPaid === null || rawPaid === undefined) {
+          this.notify('Total kumulatif dibayar tidak boleh kosong (isi 0 jika belum bayar)', 'error');
+          return;
+        }
+    
+        paidAmount = Number(rawPaid);
+        const grandTotal = Number(order.grand_total) || 0;
+        if (!Number.isFinite(paidAmount) || !Number.isInteger(paidAmount) || paidAmount < 0) {
+          this.notify('Nominal koreksi tidak valid', 'error');
+          return;
+        }
+        if (paidAmount > grandTotal) {
+          this.notify(`Nominal melebihi tagihan (Rp ${this.formatNum(grandTotal)})`, 'error');
+          return;
+        }
+    
+        paymentMethod = this.editModal.payment_method || 'BELUM_BAYAR';
+        if (paidAmount === 0) {
+          paymentMethod = 'BELUM_BAYAR';
+        } else if (paymentMethod === 'BELUM_BAYAR') {
+          this.notify('Pilih metode bayar (TUNAI, QRIS, atau TRANSFER)', 'error');
+          return;
+        }
+    
+        const paymentChanged =
+          paidAmount !== this.editModal.original_paid ||
+          paymentMethod !== this.editModal.original_method;
+    
+        if (paymentChanged) {
+          const reason = (this.editModal.correction_reason || '').trim();
+          if (!reason) {
+            this.notify('Alasan koreksi pembayaran wajib diisi', 'error');
+            return;
+          }
+          const actor = this.user?.name || this.user?.username || this.user?.role || 'OWNER';
+          const stamp = new Date().toLocaleString('id-ID', {
+            day: '2-digit',
+            month: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit'
+          });
+          const auditLine = `[${stamp}] Koreksi Rp${this.formatNum(this.editModal.original_paid)} (${this.editModal.original_method}) -> Rp${this.formatNum(paidAmount)} (${paymentMethod}) oleh ${actor}. Alasan: ${reason}`;
+          updatedNotes = updatedNotes ? `${updatedNotes}\n${auditLine}` : auditLine;
+        }
+      }
+    
       const patchPayload = {
-        order_id: this.editModal.order.order_id,
+        order_id: order.order_id,
         laundry_status: this.editModal.laundry_status,
         rack_number: this.editModal.rack_number,
-        paid_amount: Number(this.editModal.paid_amount),
-        payment_method: this.editModal.payment_method,
-        notes: this.editModal.notes
+        paid_amount: paidAmount,
+        payment_method: paymentMethod,
+        correction_reason: (this.editModal.correction_reason || '').trim(),
+        notes: updatedNotes
       };
-
+    
       if (!navigator.onLine || String(patchPayload.order_id).startsWith('OFF-')) {
-        this.applyLocalOrderPatch(this.editModal.order, patchPayload);
+        this.applyLocalOrderPatch(order, patchPayload);
         this.editModal.open = false;
         this.notify('Perubahan order disimpan offline');
         return;
       }
-
+    
       this.loading = true;
       try {
         const updated = await this.apiFetch('/api/orders', {
           method: 'PATCH',
           body: JSON.stringify(patchPayload)
         });
-        Object.assign(this.editModal.order, updated, { _offline: false });
+        Object.assign(order, updated, { _offline: false });
         this.saveLocalCache();
         this.editModal.open = false;
         this.notify('Perubahan order disimpan');
       } catch (err) {
         if (this.isNetworkFailure(err)) {
-          this.applyLocalOrderPatch(this.editModal.order, patchPayload);
+          this.applyLocalOrderPatch(order, patchPayload);
           this.editModal.open = false;
           this.notify('Perubahan order disimpan offline');
         } else {
@@ -1309,6 +1619,7 @@ function laundryApp() {
 
     // --- CETAK STRUK THERMAL 58MM (RAWBT) & NOTA WHATSAPP ---
     buildReceipt58mm(order) {
+      if (!order) return '';
       const W = 32;
       const line = '-'.repeat(W);
 
@@ -1363,10 +1674,7 @@ function laundryApp() {
         return `${nameLines}\n${row(qtyPrice, subTotal)}`;
       }).join('\n');
 
-      const paid = Number(order.paid_amount) || 0;
       const grand = Number(order.grand_total) || 0;
-      const sisa = Math.max(0, grand - paid);
-      const isUnpaid = paid === 0 || order.payment_method === 'BELUM_BAYAR';
       const trackLink = `${window.location.host}/?track=${this.tenantId}/${order.order_id}`;
 
       return [
@@ -1387,10 +1695,7 @@ function laundryApp() {
           ? row(order.promo_code ? `Diskon (${order.promo_code})` : 'Diskon', `-Rp${this.formatNum(order.discount)}`)
           : null,
         row('TOTAL', `Rp${this.formatNum(grand)}`),
-        isUnpaid
-          ? row('Bayar', 'BELUM BAYAR')
-          : row(`Bayar (${order.payment_method})`, `Rp${this.formatNum(paid)}`),
-        sisa > 0 ? row('SISA TAGIHAN', `Rp${this.formatNum(sisa)}`) : row('STATUS', 'LUNAS'),
+        this.buildPaymentText58mm(order, W),
         line,
         order.notes ? `${wrapLines('Catatan: ' + order.notes).join('\n')}\n${line}` : null,
         center('Cek status cucian online:'),
@@ -1402,6 +1707,7 @@ function laundryApp() {
     },
 
     openReceiptModal(order) {
+      if (!order) return;
       this.receiptModal = {
         open: true,
         order,
@@ -1431,12 +1737,35 @@ function laundryApp() {
     },
 
     sendWhatsAppReceipt(order) {
+      if (!order) return;
+      const waPhone = String(order.customer_wa || '').replace(/\D/g, '').replace(/^0/, '62');
+      if (!waPhone) {
+        this.notify('Nomor WhatsApp pelanggan belum tersedia', 'error');
+        return;
+      }
+    
       const items = (order.items || [])
         .map((i) => `• ${i.name} (${i.qty} ${i.unit}) = Rp${this.formatNum(i.total)}`)
         .join('\n');
-      const sisa = Math.max(0, Number(order.grand_total) - Number(order.paid_amount));
+    
+      const grandTotal = Number(order.grand_total) || 0;
+      const paidAmount = Number(order.paid_amount) || 0;
+      const sisa = Math.max(0, grandTotal - paidAmount);
       const trackUrl = `${window.location.origin}/?track=${this.tenantId}/${order.order_id}`;
-
+    
+      const validPayments = this.validOrderPayments(order);
+      const paymentLines = validPayments.length > 0
+        ? validPayments.map(
+            (p) => `• ${p.paid_at_label} | ${p.label} (${p.payment_method}): Rp${this.formatNum(p.amount)}`
+          )
+        : ['• Belum ada pembayaran'];
+    
+      const methodSummary = this.paymentMethodSummaryText(order);
+      const hasMixedMethods = methodSummary.includes('+');
+      const statusLabel = String(
+        order.payment_status || (paidAmount >= grandTotal && grandTotal > 0 ? 'LUNAS' : paidAmount > 0 ? 'DP' : 'BELUM_LUNAS')
+      ).replace('_', ' ');
+    
       const msgLines = [
         `*NOTA DIGITAL - ${this.settings.shop_name || 'LAUNDRY'}*`,
         `No. Nota: *${order.order_id}*`,
@@ -1451,18 +1780,22 @@ function laundryApp() {
         Number(order.discount) > 0
           ? `Diskon${order.promo_code ? ' (' + order.promo_code + ')' : ''}: -Rp${this.formatNum(order.discount)}`
           : null,
-        `Total: *Rp${this.formatNum(order.grand_total)}*`,
-        `Total: *Rp${this.formatNum(order.grand_total)}*`,
-        `Status Bayar: *${order.payment_status}* ${sisa > 0 ? `(Sisa: Rp${this.formatNum(sisa)})` : ''}`,
+        `Total: *Rp${this.formatNum(grandTotal)}*`,
+        ``,
+        `*Rincian Pembayaran:*`,
+        ...paymentLines,
+        hasMixedMethods ? `Ringkasan Metode: ${methodSummary}` : null,
+        `Total Dibayar: *Rp${this.formatNum(paidAmount)}*`,
+        `Status Bayar: *${statusLabel}*${sisa > 0 ? ` (Sisa: Rp${this.formatNum(sisa)})` : ''}`,
         ``,
         `Pantau progres & foto cucian Anda di link berikut:`,
         trackUrl,
         ``,
         `Terima kasih telah mempercayakan cucian Anda kepada kami!`
       ].filter((v) => v !== null).join('\n');
-
-      const waUrl = `https://wa.me/${order.customer_wa}?text=${encodeURIComponent(msgLines)}`;
-      window.open(waUrl, '_blank');
+    
+      const waUrl = `https://wa.me/${waPhone}?text=${encodeURIComponent(msgLines)}`;
+      window.open(waUrl, '_blank', 'noopener');
     },
 
     // --- PENGELUARAN ---
@@ -1623,6 +1956,101 @@ function laundryApp() {
       };
     },
 
+    formatRupiahSigned(val) {
+      const n = Number(val) || 0;
+      return n < 0 ? `- Rp ${this.formatNum(Math.abs(n))}` : `Rp ${this.formatNum(n)}`;
+    },
+    
+    formatShortRupiah(val) {
+      const n = Math.abs(Number(val) || 0);
+      if (n >= 1000000) return `Rp ${(n / 1000000).toFixed(1).replace('.', ',')}jt`;
+      if (n >= 1000) return `Rp ${Math.round(n / 1000)}rb`;
+      return `Rp ${this.formatNum(n)}`;
+    },
+    
+    getReportGrowthBadge(curr, prev) {
+      const c = Number(curr) || 0;
+      const p = Number(prev) || 0;
+      if (p === 0) {
+        if (c > 0) return { text: 'Baru', cls: 'bg-teal-50 text-[#0D9488]' };
+        if (c < 0) return { text: '▼ Rugi', cls: 'bg-red-50 text-[#DC2626]' };
+        return { text: 'Tetap', cls: 'bg-slate-100 text-slate-600' };
+      }
+      const g = this.calcGrowthPct(c, p);
+      return {
+        text: `${g.isUp ? '▲ ' : '▼ '}${g.label}`,
+        cls: g.isUp ? 'bg-teal-50 text-[#0D9488]' : 'bg-red-50 text-[#DC2626]'
+      };
+    },
+    
+    getReportOpexEntries() {
+      const palette = ['#5B21B6', '#0D9488', '#7C3AED', '#64748B', '#0F766E', '#94A3B8'];
+      const buckets = this.reportData?.income_statement?.opex_buckets || {};
+      let entries = Object.entries(buckets).map(([label, amount]) => ({
+        label,
+        amount: Number(amount) || 0
+      }));
+    
+      if (entries.length === 0 && Array.isArray(this.reportData?.expense_items)) {
+        const grouped = {};
+        for (const exp of this.reportData.expense_items) {
+          const key = exp.category || 'Lainnya';
+          grouped[key] = (grouped[key] || 0) + (Number(exp.amount) || 0);
+        }
+        entries = Object.entries(grouped).map(([label, amount]) => ({ label, amount }));
+      }
+    
+      const total = entries.reduce((sum, e) => sum + e.amount, 0);
+      return entries
+        .sort((a, b) => b.amount - a.amount)
+        .map((e, idx) => {
+          const pct = total > 0 ? (e.amount / total) * 100 : 0;
+          return {
+            ...e,
+            pct,
+            pctLabel: `${pct.toFixed(1).replace('.', ',')}%`,
+            color: palette[idx % palette.length]
+          };
+        });
+    },
+    
+    getReportScopeLabel() {
+      if (this.reportBranchFilter === 'all' || this.reportData?.scope === 'all') {
+        return `Semua Cabang (${this.accessibleTenants.length || this.reportData?.branch_count || 0} Outlet)`;
+      }
+      return this.reportData?.selected_branch_name || this.settings?.shop_name || this.tenantId;
+    },
+    
+    isReportScopeDifferentFromActive() {
+      const selected = this.reportBranchFilter === 'current' ? this.tenantId : this.reportBranchFilter;
+      return Boolean(selected && this.tenantId && selected !== this.tenantId);
+    },
+    
+    getReportScopeNote() {
+      const activeName = this.settings?.shop_name || this.tenantId;
+      if (this.reportBranchFilter === 'all' || this.reportData?.scope === 'all') {
+        const count = this.accessibleTenants.length || this.reportData?.branch_count || 0;
+        return `Sedang melihat gabungan ${count} cabang (outlet aktif: ${activeName})`;
+      }
+      return `Sedang melihat cabang ${this.getReportScopeLabel()} (outlet aktif: ${activeName})`;
+    },
+    
+    getUnpaidOrdersForReport() {
+      const source = Array.isArray(this.reportData?.raw_orders)
+        ? this.reportData.raw_orders
+        : (this.orders || []);
+
+      return source.filter((o) => {
+        const sisa = (Number(o.grand_total) || 0) - (Number(o.paid_amount) || 0);
+        return o.payment_status !== 'LUNAS' && sisa > 0;
+      });
+    },
+    
+    setQuickReportRangeWithPreset(preset) {
+      this.reportActivePreset = preset;
+      this.setQuickReportRange(preset);
+    },
+
     filterReportByBranch(branchId) {
       this.reportBranchFilter = branchId || 'all';
       this.loadReport();
@@ -1645,6 +2073,58 @@ function laundryApp() {
       } finally {
         this.loading = false;
       }
+    },
+
+    initInstallPrompt() {
+      this.isStandaloneApp =
+        window.matchMedia('(display-mode: standalone)').matches ||
+        window.navigator.standalone === true;
+    
+      const ua = navigator.userAgent || '';
+      this.isInAppBrowser = /FBAN|FBAV|Instagram|WhatsApp|Line|MicroMessenger|; wv\)/i.test(ua);
+    
+      const dismissed = localStorage.getItem('loundra_hide_install_banner') === '1';
+      if (!this.isStandaloneApp && !dismissed) {
+        this.showInstallBanner = true;
+      }
+    
+      window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        this.deferredInstallPrompt = e;
+        if (!this.isStandaloneApp && localStorage.getItem('loundra_hide_install_banner') !== '1') {
+          this.showInstallBanner = true;
+        }
+      });
+    
+      window.addEventListener('appinstalled', () => {
+        this.deferredInstallPrompt = null;
+        this.isStandaloneApp = true;
+        this.showInstallBanner = false;
+        this.showInstallGuide = false;
+        localStorage.setItem('loundra_hide_install_banner', '1');
+      });
+    },
+    
+    async triggerInstallApp() {
+      if (!this.deferredInstallPrompt) {
+        this.showInstallGuide = true;
+        return;
+      }
+      this.deferredInstallPrompt.prompt();
+      const { outcome } = await this.deferredInstallPrompt.userChoice;
+      this.deferredInstallPrompt = null;
+      if (outcome === 'accepted') {
+        this.showInstallBanner = false;
+        this.showInstallGuide = false;
+        localStorage.setItem('loundra_hide_install_banner', '1');
+      } else {
+        this.showInstallGuide = true;
+      }
+    },
+    
+    dismissInstallBanner() {
+      this.showInstallBanner = false;
+      localStorage.setItem('loundra_hide_install_banner', '1');
     },
 
     getAggregatedTrend() {
@@ -1679,103 +2159,171 @@ function laundryApp() {
     },
 
     renderReportCharts() {
-      if (!this.reportData || typeof Chart === 'undefined') return;
-
+      if (!this.reportData || this.view !== 'report' || this.reportSubTab !== 'summary') return;
+    
+      // 1. GRAFIK BATANG TREN OMZET VS BIAYA
       const trendCanvas = document.getElementById('reportTrendChart');
-      const pieCanvas = document.getElementById('reportExpensePieChart');
-
-      if (this.trendChartInstance) {
-        this.trendChartInstance.destroy();
-        this.trendChartInstance = null;
-      }
-      if (this.expenseChartInstance) {
-        this.expenseChartInstance.destroy();
-        this.expenseChartInstance = null;
-      }
-
       if (trendCanvas) {
-        const series = this.getAggregatedTrend();
-        this.trendChartInstance = new Chart(trendCanvas.getContext('2d'), {
+        if (_reportTrendChart) {
+          _reportTrendChart.destroy();
+          _reportTrendChart = null;
+        }
+    
+        const bulanPendek = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+        const rawTrend = Array.isArray(this.reportData.trend_daily) ? this.reportData.trend_daily : [];
+        const bucketMap = new Map();
+
+        for (const row of rawTrend) {
+          const dateStr = String(row?.date || '').slice(0, 10);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) continue;
+
+          const [y, m, d] = dateStr.split('-').map(Number);
+          let key = dateStr;
+          let label = `${d} ${bulanPendek[m - 1]}`;
+
+          if (this.reportTrendMode === 'weekly') {
+            const dt = new Date(y, m - 1, d);
+            const day = dt.getDay();
+            const diffToMonday = day === 0 ? -6 : 1 - day;
+            dt.setDate(dt.getDate() + diffToMonday);
+            const wy = dt.getFullYear();
+            const wm = dt.getMonth() + 1;
+            const wd = dt.getDate();
+            key = `${wy}-${String(wm).padStart(2, '0')}-${String(wd).padStart(2, '0')}`;
+            label = `Mgg ${wd} ${bulanPendek[wm - 1]}`;
+          } else if (this.reportTrendMode === 'monthly') {
+            key = `${y}-${String(m).padStart(2, '0')}`;
+            label = `${bulanPendek[m - 1]} ${y}`;
+          }
+
+          if (!bucketMap.has(key)) {
+            bucketMap.set(key, { label, revenue: 0, expense: 0 });
+          }
+          const bucket = bucketMap.get(key);
+          bucket.revenue += Number(row.revenue) || 0;
+          bucket.expense += Number(row.expense) || 0;
+        }
+
+        const sortedBuckets = Array.from(bucketMap.entries())
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([, val]) => val);
+
+        const labels = sortedBuckets.map((b) => b.label);
+        const revenues = sortedBuckets.map((b) => b.revenue);
+        const expenses = sortedBuckets.map((b) => b.expense);
+    
+        _reportTrendChart = new Chart(trendCanvas.getContext('2d'), {
           type: 'bar',
           data: {
-            labels: series.map((s) => s.label),
+            labels,
             datasets: [
               {
-                label: 'Pendapatan',
-                data: series.map((s) => s.revenue),
-                backgroundColor: '#6D28D9',
+                label: 'Omzet',
+                data: revenues,
+                backgroundColor: '#5B21B6',
                 borderRadius: 6,
-                barPercentage: 0.65
+                maxBarThickness: 28
               },
               {
-                label: 'Pengeluaran',
-                data: series.map((s) => s.expense),
-                backgroundColor: '#F43F5E',
+                label: 'Biaya',
+                data: expenses,
+                backgroundColor: '#94A3B8',
                 borderRadius: 6,
-                barPercentage: 0.65
+                maxBarThickness: 28
               }
             ]
           },
           options: {
             responsive: true,
             maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
             plugins: {
-              legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } },
+              legend: {
+                display: true,
+                position: 'bottom',
+                labels: {
+                  usePointStyle: true,
+                  boxWidth: 8,
+                  padding: 14,
+                  color: '#475569',
+                  font: { size: 11 }
+                }
+              },
               tooltip: {
                 callbacks: {
-                  label: (ctx) => `${ctx.dataset.label}: Rp ${Number(ctx.raw || 0).toLocaleString('id-ID')}`
+                  label: (ctx) => `${ctx.dataset.label}: ${this.formatRupiahSigned(ctx.parsed.y)}`
                 }
               }
             },
             scales: {
+              x: {
+                grid: { display: false },
+                ticks: { color: '#64748B', font: { size: 10 } }
+              },
               y: {
                 beginAtZero: true,
+                grid: { color: '#F1F5F9' },
                 ticks: {
+                  color: '#64748B',
                   font: { size: 10 },
-                  callback: (val) => 'Rp' + (val >= 1000 ? (val / 1000) + 'rb' : val)
-                },
-                grid: { color: '#F1F5F9' }
-              },
-              x: {
-                ticks: { font: { size: 10 } },
-                grid: { display: false }
+                  callback: (val) => this.formatShortRupiah(val)
+                }
               }
             }
           }
         });
       }
-
+    
+      // 2. GRAFIK DONAT ALOKASI BIAYA OPERASIONAL
+      const pieCanvas = document.getElementById('reportExpensePieChart');
       if (pieCanvas) {
-        const buckets = this.reportData.income_statement?.opex_buckets || {};
-        const entries = Object.entries(buckets).filter(([, val]) => val > 0);
-        const labels = entries.length > 0 ? entries.map(([k]) => k) : ['Belum Ada Biaya'];
-        const values = entries.length > 0 ? entries.map(([, v]) => v) : [1];
-        const colors = entries.length > 0
-          ? ['#6D28D9', '#0D9488', '#F59E0B', '#E11D48', '#3B82F6', '#64748B']
-          : ['#E2E8F0'];
-
-        this.expenseChartInstance = new Chart(pieCanvas.getContext('2d'), {
+        if (_reportExpensePieChart) {
+          _reportExpensePieChart.destroy();
+          _reportExpensePieChart = null;
+        }
+    
+        const entries = this.getReportOpexEntries();
+        const hasValue = entries.some((e) => e.amount > 0);
+    
+        _reportExpensePieChart = new Chart(pieCanvas.getContext('2d'), {
           type: 'doughnut',
-          data: {
-            labels,
-            datasets: [{
-              data: values,
-              backgroundColor: colors,
-              borderWidth: 2,
-              borderColor: '#FFFFFF'
-            }]
-          },
+          data: hasValue
+            ? {
+                labels: entries.map((e) => e.label),
+                datasets: [
+                  {
+                    data: entries.map((e) => e.amount),
+                    backgroundColor: entries.map((e) => e.color),
+                    borderWidth: 2,
+                    borderColor: '#FFFFFF'
+                  }
+                ]
+              }
+            : {
+                labels: ['Belum ada biaya'],
+                datasets: [
+                  {
+                    data: [1],
+                    backgroundColor: ['#E2E8F0'],
+                    borderWidth: 0
+                  }
+                ]
+              },
           options: {
             responsive: true,
             maintainAspectRatio: false,
-            cutout: '62%',
+            cutout: '70%',
             plugins: {
-              legend: { position: 'bottom', labels: { boxWidth: 11, padding: 10, font: { size: 10 } } },
+              legend: { display: false },
               tooltip: {
+                enabled: hasValue,
                 callbacks: {
-                  label: (ctx) => entries.length > 0
-                    ? `${ctx.label}: Rp ${Number(ctx.raw || 0).toLocaleString('id-ID')}`
-                    : 'Belum ada pengeluaran'
+                  label: (ctx) => {
+                    const item = entries[ctx.dataIndex];
+                    return item
+                      ? `${item.label}: ${this.formatRupiahSigned(item.amount)} (${item.pctLabel})`
+                      : '';
+                  }
                 }
               }
             }
@@ -2367,6 +2915,72 @@ function laundryApp() {
       } finally {
         this.loading = false;
       }
+    },
+
+    async loadMonitoring() {
+      if (!this.superToken) return;
+      this.monitorLoading = true;
+      try {
+        const tenantQuery = String(this.monitorFilterTenant || '').trim().toLowerCase();
+        const qs = tenantQuery ? '?tenant_id=' + encodeURIComponent(tenantQuery) : '';
+        const res = await fetch('/api/super/monitoring' + qs, {
+          headers: { Authorization: 'Bearer ' + this.superToken }
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json.ok) {
+          throw new Error(json.error || 'Gagal memuat data monitoring.');
+        }
+
+        const payload = json.data || {};
+        this.monitorData = {
+          heartbeats: Array.isArray(payload.heartbeats) ? payload.heartbeats : [],
+          errors: Array.isArray(payload.errors) ? payload.errors : [],
+          error_counts_24h: Array.isArray(payload.error_counts_24h) ? payload.error_counts_24h : [],
+          server_time: payload.server_time || ''
+        };
+      } catch (err) {
+        // Samakan pemanggilan pesan error dengan yang dipakai loadSuperOverview()
+        alert(err?.message || 'Gagal memuat data monitoring.');
+      } finally {
+        this.monitorLoading = false;
+      }
+    },
+
+    async cleanOldErrorLogs() {
+      if (!this.superToken) return;
+      if (!confirm('Hapus seluruh log error yang berusia lebih dari 14 hari?')) return;
+      try {
+        const res = await fetch('/api/super/monitoring/errors?days=14', {
+          method: 'DELETE',
+          headers: { Authorization: 'Bearer ' + this.superToken }
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json.ok) {
+          throw new Error(json.error || 'Gagal membersihkan log lama.');
+        }
+        const deleted = json.data?.deleted || 0;
+        alert('Berhasil menghapus ' + deleted + ' log lama.');
+        await this.loadMonitoring();
+      } catch (err) {
+        alert(err?.message || 'Gagal membersihkan log lama.');
+      }
+    },
+
+    getErrorCount24h(tenantId) {
+      const found = (this.monitorData.error_counts_24h || []).find((r) => r.tenant_id === tenantId);
+      return found ? Number(found.error_24h) : 0;
+    },
+
+    formatMonitorTime(iso) {
+      if (!iso) return '-';
+      const dt = new Date(iso);
+      if (Number.isNaN(dt.getTime())) return String(iso);
+      return dt.toLocaleString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
     },
 
     isTenantExpired(expiredAt) {
