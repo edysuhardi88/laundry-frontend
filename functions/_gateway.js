@@ -990,7 +990,7 @@ export async function handleGatewayRequest(request, env) {
         }
 
         const grandTotal = Math.max(0, subtotal - discount);
-        const paidAmount = Math.max(0, Number(payload.paid_amount) || 0);
+        const paidAmount = Math.min(grandTotal, Math.max(0, Number(payload.paid_amount) || 0));
         const paymentStatus = paidAmount >= grandTotal ? 'LUNAS' : (paidAmount > 0 ? 'DP' : 'BELUM_LUNAS');
         const paymentMethod = paidAmount === 0 ? 'BELUM_BAYAR' : (payload.payment_method || 'TUNAI');
 
