@@ -841,11 +841,25 @@ export async function handleGatewayRequest(request, env) {
       }
 
       if (path === '/api/customers') {
-        const q = `%${String(url.searchParams.get('search') || '').trim()}%`;
+        const raw = String(url.searchParams.get('search') || '').trim();
+        if (!raw) return jsonRes({ ok: true, code: 200, data: [] }, 200, env);
+      
+        const q = `%${raw}%`;
+        const digits = raw.replace(/\D/g, '');
+        const waKey = digits.startsWith('0')
+          ? '62' + digits.slice(1)
+          : (digits.startsWith('8') ? '62' + digits : digits);
+        const qWa = waKey ? `%${waKey}%` : q;
+      
         const { results } = await env.DB.prepare(
-          'SELECT * FROM customers WHERE tenant_id = ? AND (phone_wa LIKE ? OR lower(name) LIKE lower(?)) LIMIT 10'
-        ).bind(tenantId, q, q).all();
-        return jsonRes({ ok: true, code: 200, data: results }, 200, env);
+          `SELECT * FROM customers
+           WHERE tenant_id = ?
+             AND (phone_wa LIKE ? OR phone_wa LIKE ? OR lower(name) LIKE lower(?))
+           ORDER BY CASE WHEN phone_wa = ? THEN 0 ELSE 1 END, name ASC
+           LIMIT 10`
+        ).bind(tenantId, q, qWa, q, waKey).all();
+      
+        return jsonRes({ ok: true, code: 200, data: results || [] }, 200, env);
       }
 
       if (path === '/api/users') {
