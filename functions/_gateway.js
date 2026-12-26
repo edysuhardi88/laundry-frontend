@@ -111,6 +111,83 @@ function formatOrderRow(row) {
   };
 }
 
+const VALID_PAYMENT_METHODS = ['TUNAI', 'QRIS', 'TRANSFER'];
+
+function syncOrderSummaryStmt(env, tenantId, orderId) {
+  return env.DB.prepare(
+    `UPDATE orders
+     SET
+       paid_amount = COALESCE((
+         SELECT SUM(amount) FROM order_payments
+         WHERE tenant_id = ?1 AND order_id = ?2 AND status = 'VALID'
+       ), 0),
+       payment_method = COALESCE((
+         SELECT payment_method FROM order_payments
+         WHERE tenant_id = ?1 AND order_id = ?2 AND status = 'VALID'
+         ORDER BY paid_at DESC, rowid DESC LIMIT 1
+       ), 'BELUM_BAYAR'),
+       payment_status = CASE
+         WHEN COALESCE((
+           SELECT SUM(amount) FROM order_payments
+           WHERE tenant_id = ?1 AND order_id = ?2 AND status = 'VALID'
+         ), 0) >= grand_total THEN 'LUNAS'
+         WHEN COALESCE((
+           SELECT SUM(amount) FROM order_payments
+           WHERE tenant_id = ?1 AND order_id = ?2 AND status = 'VALID'
+         ), 0) > 0 THEN 'DP'
+         ELSE 'BELUM_LUNAS'
+       END
+     WHERE tenant_id = ?1 AND order_id = ?2`
+  ).bind(tenantId, orderId);
+}
+
+async function getOrderWithPayments(env, tenantId, orderId) {
+  const orderRow = await env.DB.prepare(
+    'SELECT * FROM orders WHERE tenant_id = ? AND order_id = ?'
+  ).bind(tenantId, orderId).first();
+  if (!orderRow) return null;
+
+  const { results: payments } = await env.DB.prepare(
+    `SELECT payment_id, amount, payment_method, payment_type, status, paid_at, created_by, notes, void_reason, voided_at, voided_by
+     FROM order_payments
+     WHERE tenant_id = ? AND order_id = ?
+     ORDER BY paid_at ASC, rowid ASC`
+  ).bind(tenantId, orderId).all();
+
+  return { ...formatOrderRow(orderRow), payments: payments || [] };
+}
+
+async function attachPaymentsToOrders(env, tenantId, orderRows) {
+  if (!Array.isArray(orderRows) || orderRows.length === 0) return [];
+
+  const orderIds = orderRows.map((r) => r.order_id).filter(Boolean);
+  const payMap = new Map();
+  const chunkSize = 80;
+
+  for (let i = 0; i < orderIds.length; i += chunkSize) {
+    const chunk = orderIds.slice(i, i + chunkSize);
+    const placeholders = chunk.map(() => '?').join(',');
+    const { results } = await env.DB.prepare(
+      `SELECT order_id, payment_id, amount, payment_method, payment_type, status,
+              paid_at, created_by, notes, void_reason, voided_at, voided_by
+       FROM order_payments
+       WHERE tenant_id = ? AND order_id IN (${placeholders})
+       ORDER BY paid_at ASC, rowid ASC`
+    ).bind(tenantId, ...chunk).all();
+
+    for (const p of results || []) {
+      if (!payMap.has(p.order_id)) payMap.set(p.order_id, []);
+      const { order_id, ...payClean } = p;
+      payMap.get(order_id).push(payClean);
+    }
+  }
+
+  return orderRows.map((row) => ({
+    ...formatOrderRow(row),
+    payments: payMap.get(row.order_id) || []
+  }));
+}
+
 async function getAccessibleTenants(env, userId, primaryTenantId, role) {
   const baseRow = await env.DB.prepare(
     `SELECT t.tenant_id, t.status, t.expired_at, COALESCE(t.group_id, '') AS group_id,
@@ -211,6 +288,96 @@ export async function handleGatewayRequest(request, env) {
   }
 
   if (!path.startsWith('/api/')) return jsonRes({ ok: false, error: 'Endpoint tidak ditemukan.' }, 404, env);
+
+  // --- HEALTH CHECK API & DATABASE D1 (PUBLIK, TANPA LOGIN & TANPA X-TENANT-ID) ---
+  if ((method === 'GET' || method === 'HEAD') && path === '/api/health') {
+    const startedAt = Date.now();
+    let res;
+
+    try {
+      if (!env.DB) {
+        throw new Error('Binding D1 (env.DB) tidak ditemukan');
+      }
+      await env.DB.prepare('SELECT 1 AS alive').first();
+      const latencyMs = Date.now() - startedAt;
+
+      res = jsonRes({
+        ok: true,
+        status: 'ok',
+        service: 'laundrypos-api',
+        database: 'connected',
+        latency_ms: latencyMs,
+        timestamp: new Date().toISOString()
+      }, 200, env);
+    } catch (err) {
+      console.error('[HEALTH_CHECK_ERROR]', err);
+      res = jsonRes({
+        ok: false,
+        status: 'error',
+        service: 'laundrypos-api',
+        database: 'disconnected',
+        error: 'Koneksi database bermasalah',
+        timestamp: new Date().toISOString()
+      }, 503, env);
+    }
+
+    res.headers.set('Cache-Control', 'no-store');
+    if (method === 'HEAD') {
+      return new Response(null, { status: res.status, headers: res.headers });
+    }
+    return res;
+  }
+
+  // --- PENCATATAN ERROR FRONTEND (TANPA LOGIN AGAR ERROR AWAL TETAP TERCATAT) ---
+  if (method === 'POST' && path === '/api/telemetry/errors') {
+    try {
+      const rawBody = await request.text();
+      if (rawBody.length > 4096) {
+        return jsonRes({ ok: false, error: 'Payload terlalu besar.' }, 413, env);
+      }
+      const body = JSON.parse(rawBody || '{}');
+      const rawTenant = String(body.tenant_id || 'unknown').trim();
+      const tenantSafe = /^[a-zA-Z0-9_-]{1,50}$/.test(rawTenant) ? rawTenant : 'unknown';
+      const deviceSafe = String(body.device_id || 'unknown').trim().slice(0, 64);
+      const allowedSources = ['window.error', 'unhandledrejection', 'api_sync', 'manual'];
+      const sourceSafe = allowedSources.includes(body.source) ? body.source : 'window.error';
+      const messageSafe = String(body.message || '').trim().slice(0, 500);
+      if (!messageSafe) {
+        return jsonRes({ ok: false, error: 'Pesan error kosong.' }, 400, env);
+      }
+      const stackSafe = String(body.stack || '').trim().slice(0, 1000);
+      const urlPathSafe = String(body.url_path || '').trim().slice(0, 160);
+      const swVersionSafe = String(body.sw_version || 'unknown').trim().slice(0, 60);
+      const nowIso = new Date().toISOString();
+
+      await env.DB.prepare(
+        `INSERT INTO client_error_logs
+         (tenant_id, device_id, source, message, stack, url_path, sw_version, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        tenantSafe,
+        deviceSafe,
+        sourceSafe,
+        messageSafe,
+        stackSafe,
+        urlPathSafe,
+        swVersionSafe,
+        nowIso
+      ).run();
+
+      if (Math.random() < 0.05) {
+        const cutoffIso = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+        await env.DB.prepare('DELETE FROM client_error_logs WHERE created_at < ?')
+          .bind(cutoffIso)
+          .run();
+      }
+
+      return jsonRes({ ok: true }, 201, env);
+    } catch (err) {
+      console.error('[TELEMETRY_ERROR_WRITE_FAILED]', err);
+      return jsonRes({ ok: false, error: 'Gagal menyimpan log error.' }, 500, env);
+    }
+  }
 
   // =========================================================
   // PORTAL RAHASIA SUPER ADMIN (LINTAS OUTLET)
@@ -390,9 +557,12 @@ export async function handleGatewayRequest(request, env) {
 
         try {
           await env.DB.prepare('DELETE FROM promos WHERE tenant_id = ?').bind(targetTenant).run();
+          await env.DB.prepare('DELETE FROM client_heartbeats WHERE tenant_id = ?').bind(targetTenant).run();
+          await env.DB.prepare('DELETE FROM client_error_logs WHERE tenant_id = ?').bind(targetTenant).run();
         } catch {}
 
         await env.DB.batch([
+          env.DB.prepare('DELETE FROM order_payments WHERE tenant_id = ?').bind(targetTenant),
           env.DB.prepare('DELETE FROM orders WHERE tenant_id = ?').bind(targetTenant),
           env.DB.prepare('DELETE FROM expenses WHERE tenant_id = ?').bind(targetTenant),
           env.DB.prepare('DELETE FROM customers WHERE tenant_id = ?').bind(targetTenant),
@@ -456,6 +626,63 @@ export async function handleGatewayRequest(request, env) {
         }
 
         return jsonRes({ ok: true, code: 200, data: { updated: true } }, 200, env);
+      }
+
+      // 7. Data Monitoring Perangkat, Versi sw.js, Outbox & Log Error Cabang
+      if (method === 'GET' && path === '/api/super/monitoring') {
+        const filterTenant = String(url.searchParams.get('tenant_id') || '').trim().toLowerCase();
+        const parsedLimit = Number.parseInt(url.searchParams.get('limit'), 10);
+        const safeLimit = Math.min(200, Math.max(10, Number.isNaN(parsedLimit) ? 50 : parsedLimit));
+        const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+        const hbStmt = filterTenant
+          ? env.DB.prepare('SELECT * FROM client_heartbeats WHERE tenant_id = ? ORDER BY last_seen_at DESC LIMIT 200').bind(filterTenant)
+          : env.DB.prepare('SELECT * FROM client_heartbeats ORDER BY last_seen_at DESC LIMIT 200');
+
+        const errStmt = filterTenant
+          ? env.DB.prepare('SELECT * FROM client_error_logs WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ?').bind(filterTenant, safeLimit)
+          : env.DB.prepare('SELECT * FROM client_error_logs ORDER BY created_at DESC LIMIT ?').bind(safeLimit);
+
+        const countStmt = filterTenant
+          ? env.DB.prepare(
+              'SELECT tenant_id, COUNT(*) AS error_24h FROM client_error_logs WHERE tenant_id = ? AND created_at >= ? GROUP BY tenant_id'
+            ).bind(filterTenant, since24h)
+          : env.DB.prepare(
+              'SELECT tenant_id, COUNT(*) AS error_24h FROM client_error_logs WHERE created_at >= ? GROUP BY tenant_id'
+            ).bind(since24h);
+
+        const [hbRes, errRes, countRes] = await env.DB.batch([hbStmt, errStmt, countStmt]);
+
+        return jsonRes({
+          ok: true,
+          code: 200,
+          data: {
+            heartbeats: hbRes.results || [],
+            errors: errRes.results || [],
+            error_counts_24h: countRes.results || [],
+            server_time: new Date().toISOString()
+          }
+        }, 200, env);
+      }
+
+      // 8. Bersihkan Log Error Lama
+      if (method === 'DELETE' && path === '/api/super/monitoring/errors') {
+        const parsedDays = Number.parseInt(url.searchParams.get('days'), 10);
+        const days = Math.min(365, Math.max(1, Number.isNaN(parsedDays) ? 14 : parsedDays));
+        const cutoffIso = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+
+        const result = await env.DB.prepare('DELETE FROM client_error_logs WHERE created_at < ?')
+          .bind(cutoffIso)
+          .run();
+
+        return jsonRes({
+          ok: true,
+          code: 200,
+          data: {
+            deleted: result?.meta?.changes || 0,
+            older_than_days: days
+          }
+        }, 200, env);
       }
 
       return jsonRes({ ok: false, error: 'Endpoint Super Admin tidak ditemukan.' }, 404, env);
@@ -581,7 +808,7 @@ export async function handleGatewayRequest(request, env) {
           bank_account_holder: String(rawSettings.bank_account_holder || ''),
           qris_image: String(rawSettings.qris_image || '')
         };
-        const orders = (ordRes.results || []).map(formatOrderRow);
+        const orders = await attachPaymentsToOrders(env, tenantId, ordRes.results || []);
         const promos = (prmRes.results || []).map((p) => ({ ...p, is_active: Boolean(p.is_active) }));
 
         return jsonRes({ ok: true, code: 200, data: { services, settings, orders, promos } }, 200, env);
@@ -609,7 +836,8 @@ export async function handleGatewayRequest(request, env) {
         const { results } = await env.DB.prepare('SELECT * FROM orders WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ?')
           .bind(tenantId, limit)
           .all();
-        return jsonRes({ ok: true, code: 200, data: results.map(formatOrderRow) }, 200, env);
+        const data = await attachPaymentsToOrders(env, tenantId, results || []);
+        return jsonRes({ ok: true, code: 200, data }, 200, env);
       }
 
       if (path === '/api/customers') {
@@ -667,34 +895,50 @@ export async function handleGatewayRequest(request, env) {
 
         const placeholders = targetIds.map(() => '?').join(',');
 
+        // Konversi ISO UTC (berakhiran 'Z') ke tanggal WITA (+8 jam); ganti ke '+7 hours' jika cabang di WIB
+        const sqlDayExpr = (col) =>
+          `CASE WHEN ${col} LIKE '%Z' THEN date(${col}, '+8 hours') ELSE substr(${col}, 1, 10) END`;
+        const ordDayExpr = sqlDayExpr('created_at');
+        const payDayExpr = sqlDayExpr('paid_at');
+
         const startMs = new Date(`${startDate}T00:00:00Z`).getTime();
         const endMs = new Date(`${endDate}T00:00:00Z`).getTime();
         const spanDays = Math.max(1, Math.round((endMs - startMs) / 86400000) + 1);
         const prevEndStr = new Date(startMs - 86400000).toISOString().slice(0, 10);
         const prevStartStr = new Date(startMs - spanDays * 86400000).toISOString().slice(0, 10);
 
-        const [ordRes, expRes, prevOrdRes, prevExpRes, srvRes] = await env.DB.batch([
+        const [ordRes, expRes, prevOrdRes, prevExpRes, srvRes, payRes] = await env.DB.batch([
           env.DB.prepare(
-            `SELECT * FROM orders WHERE tenant_id IN (${placeholders}) AND laundry_status != 'BATAL' AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ? ORDER BY created_at ASC`
+            `SELECT *, (${ordDayExpr}) AS report_day FROM orders WHERE tenant_id IN (${placeholders}) AND laundry_status != 'BATAL' AND (${ordDayExpr}) >= ? AND (${ordDayExpr}) <= ? ORDER BY created_at ASC`
           ).bind(...targetIds, startDate, endDate),
           env.DB.prepare(
-            `SELECT * FROM expenses WHERE tenant_id IN (${placeholders}) AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ? ORDER BY created_at DESC`
+            `SELECT *, (${ordDayExpr}) AS report_day FROM expenses WHERE tenant_id IN (${placeholders}) AND (${ordDayExpr}) >= ? AND (${ordDayExpr}) <= ? ORDER BY created_at DESC`
           ).bind(...targetIds, startDate, endDate),
           env.DB.prepare(
-            `SELECT grand_total, paid_amount FROM orders WHERE tenant_id IN (${placeholders}) AND laundry_status != 'BATAL' AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?`
+            `SELECT grand_total, paid_amount FROM orders WHERE tenant_id IN (${placeholders}) AND laundry_status != 'BATAL' AND (${ordDayExpr}) >= ? AND (${ordDayExpr}) <= ?`
           ).bind(...targetIds, prevStartStr, prevEndStr),
           env.DB.prepare(
-            `SELECT amount FROM expenses WHERE tenant_id IN (${placeholders}) AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?`
+            `SELECT amount FROM expenses WHERE tenant_id IN (${placeholders}) AND (${ordDayExpr}) >= ? AND (${ordDayExpr}) <= ?`
           ).bind(...targetIds, prevStartStr, prevEndStr),
           env.DB.prepare(
             `SELECT tenant_id, service_id, name, category FROM services WHERE tenant_id IN (${placeholders})`
-          ).bind(...targetIds)
+          ).bind(...targetIds),
+          env.DB.prepare(
+            `SELECT tenant_id, order_id, amount, payment_method, paid_at, (${payDayExpr}) AS report_day
+             FROM order_payments
+             WHERE tenant_id IN (${placeholders})
+               AND status = 'VALID'
+               AND (${payDayExpr}) >= ?
+               AND (${payDayExpr}) <= ?
+             ORDER BY paid_at ASC, rowid ASC`
+          ).bind(...targetIds, startDate, endDate)
         ]);
 
         const orders = ordRes.results || [];
         const expenses = expRes.results || [];
         const prevOrders = prevOrdRes.results || [];
         const prevExpenses = prevExpRes.results || [];
+        const payments = payRes.results || [];
         const serviceCatMap = new Map(
           (srvRes.results || []).map((s) => [`${s.tenant_id}:${s.service_id}`, s.category || ''])
         );
@@ -712,6 +956,21 @@ export async function handleGatewayRequest(request, env) {
         const rawOrders = [];
         const branchStats = {};
 
+        const ensureDay = (dayKey) => {
+          if (!dailyMap[dayKey]) {
+            dailyMap[dayKey] = {
+              date: dayKey,
+              revenue: 0,
+              expense: 0,
+              cash_in: 0,
+              tunai: 0,
+              qris: 0,
+              transfer: 0
+            };
+          }
+          return dailyMap[dayKey];
+        };
+
         for (const tid of targetIds) {
           branchStats[tid] = {
             tenant_id: tid,
@@ -726,6 +985,7 @@ export async function handleGatewayRequest(request, env) {
           };
         }
 
+        // 1. Omzet, piutang nota, dan kategori layanan dari tabel orders
         for (const o of orders) {
           const grand = Number(o.grand_total) || 0;
           const paid = Number(o.paid_amount) || 0;
@@ -735,7 +995,6 @@ export async function handleGatewayRequest(request, env) {
 
           grossRevenue += grand;
           totalDiscount += disc;
-          cashIn += paid;
           if (grand > paid) receivables += (grand - paid);
 
           if (bStat) {
@@ -764,24 +1023,12 @@ export async function handleGatewayRequest(request, env) {
             }
           }
 
-          const method = o.payment_method || 'TUNAI';
-          if (paid > 0) {
-            paymentBreakdown[method] = (paymentBreakdown[method] || 0) + paid;
-            if (method === 'TUNAI') {
-              cashOnHand += paid;
-              if (bStat) bStat.cash_on_hand += paid;
-            } else {
-              cashInBank += paid;
-              if (bStat) bStat.cash_in_bank += paid;
-            }
-          }
-
-          const dayKey = String(o.created_at || '').slice(0, 10);
+          const dayKey = o.report_day || String(o.created_at || '').slice(0, 10);
           if (dayKey) {
-            if (!dailyMap[dayKey]) dailyMap[dayKey] = { date: dayKey, revenue: 0, expense: 0 };
-            dailyMap[dayKey].revenue += grand;
+            ensureDay(dayKey).revenue += grand;
           }
 
+          const method = o.payment_method || (paid > 0 ? 'TUNAI' : 'BELUM_BAYAR');
           rawOrders.push({
             tenant_id: o.tenant_id,
             branch_name: branchNameMap.get(o.tenant_id) || o.tenant_id,
@@ -801,6 +1048,36 @@ export async function handleGatewayRequest(request, env) {
           });
         }
 
+        // 2. Arus kas masuk per tanggal & per metode bayar dari tabel order_payments
+        for (const p of payments) {
+          const amt = Number(p.amount) || 0;
+          if (amt <= 0) continue;
+
+          const bStat = branchStats[p.tenant_id];
+          const m = String(p.payment_method || 'TUNAI').toUpperCase().trim();
+
+          cashIn += amt;
+          paymentBreakdown[m] = (paymentBreakdown[m] || 0) + amt;
+
+          if (m === 'TUNAI') {
+            cashOnHand += amt;
+            if (bStat) bStat.cash_on_hand += amt;
+          } else {
+            cashInBank += amt;
+            if (bStat) bStat.cash_in_bank += amt;
+          }
+
+          const dayKey = p.report_day || String(p.paid_at || '').slice(0, 10);
+          if (dayKey) {
+            const dRow = ensureDay(dayKey);
+            dRow.cash_in += amt;
+            if (m === 'TUNAI') dRow.tunai += amt;
+            else if (m === 'QRIS') dRow.qris += amt;
+            else if (m === 'TRANSFER') dRow.transfer += amt;
+          }
+        }
+
+        // 3. Pengeluaran operasional dari tabel expenses
         let totalExpenses = 0;
         const expenseBreakdown = {};
         const opexBuckets = {
@@ -840,14 +1117,14 @@ export async function handleGatewayRequest(request, env) {
             opexBuckets['Operasional Lainnya'] += amt;
           }
 
-          const dayKey = String(e.created_at || '').slice(0, 10);
+          const dayKey = e.report_day || String(e.created_at || '').slice(0, 10);
           if (dayKey) {
-            if (!dailyMap[dayKey]) dailyMap[dayKey] = { date: dayKey, revenue: 0, expense: 0 };
-            dailyMap[dayKey].expense += amt;
+            ensureDay(dayKey).expense += amt;
           }
 
+          const { report_day, ...expClean } = e;
           expenseItems.push({
-            ...e,
+            ...expClean,
             branch_name: branchNameMap.get(e.tenant_id) || e.tenant_id
           });
         }
@@ -912,9 +1189,14 @@ export async function handleGatewayRequest(request, env) {
     }
 
     if (method === 'POST' || method === 'PATCH') {
-      let payload;
-      try { payload = await request.json(); } catch { return jsonRes({ ok: false, error: 'Body JSON tidak valid.' }, 400, env); }
-
+      let payload = {};
+      try {
+        payload = await request.json();
+      } catch {
+        return jsonRes({ ok: false, error: 'Format JSON tidak valid.' }, 400, env);
+      }
+      if (!payload || typeof payload !== 'object') payload = {};
+      
       // --- BUAT ORDER BARU + FOTO CUCIAN ---
       if (method === 'POST' && path === '/api/orders') {
         const custName = String(payload.customer_name || '').trim();
@@ -1007,7 +1289,16 @@ export async function handleGatewayRequest(request, env) {
         const estDoneAt = new Date(now.getTime() + maxHours * 3600000).toISOString();
         const custId = 'CUST-' + Date.now();
 
-        await env.DB.batch([
+        // 1. Pastikan metode bayar valid saat ada DP / pembayaran awal
+        const initialPaid = Number(paidAmount) || 0;
+        const normalizedMethod = String(paymentMethod || '').toUpperCase().trim();
+        if (initialPaid > 0 && !VALID_PAYMENT_METHODS.includes(normalizedMethod)) {
+          return jsonRes({ ok: false, error: 'Metode bayar awal harus TUNAI, QRIS, atau TRANSFER.' }, 400, env);
+        }
+        const finalOrderMethod = initialPaid > 0 ? normalizedMethod : paymentMethod;
+
+        // 2. Tampung statement batch (urutan: customers -> orders -> order_payments)
+        const createStmts = [
           env.DB.prepare(
             `INSERT INTO customers (customer_id, tenant_id, name, phone_wa, address)
              VALUES (?, ?, ?, ?, ?)
@@ -1021,46 +1312,278 @@ export async function handleGatewayRequest(request, env) {
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ANTRI', ?, ?, ?, ?, ?, ?)`
           ).bind(
             orderId, tenantId, custName, custWa, String(payload.customer_address || ''), JSON.stringify(finalItems),
-            subtotal, discount, appliedPromoCode, grandTotal, paidAmount, paymentMethod, paymentStatus,
+            subtotal, discount, appliedPromoCode, grandTotal, initialPaid, finalOrderMethod, paymentStatus,
             String(payload.rack_number || ''), String(payload.notes || ''), photoData, createdAt, estDoneAt, user.username
           )
-        ]);
+        ];
 
-        const createdRow = await env.DB.prepare('SELECT * FROM orders WHERE tenant_id = ? AND order_id = ?')
-          .bind(tenantId, orderId)
-          .first();
+        // 3. Catat pembayaran awal / DP ke order_payments jika nominal > 0
+        if (initialPaid > 0) {
+          createStmts.push(
+            env.DB.prepare(
+              `INSERT INTO order_payments (
+                payment_id, tenant_id, order_id, amount, payment_method,
+                payment_type, status, paid_at, created_by, notes
+              ) VALUES (?, ?, ?, ?, ?, 'INITIAL', 'VALID', ?, ?, ?)`
+            ).bind(
+              `INIT-${orderId}`,
+              tenantId,
+              orderId,
+              initialPaid,
+              normalizedMethod,
+              createdAt,
+              user.username,
+              initialPaid >= grandTotal ? 'Pembayaran penuh saat order dibuat' : 'DP saat order dibuat'
+            )
+          );
+        }
 
-        return jsonRes({ ok: true, code: 201, data: formatOrderRow(createdRow) }, 201, env);
+        await env.DB.batch(createStmts);
+
+        // 4. Kembalikan order beserta array payments
+        const createdData = await getOrderWithPayments(env, tenantId, orderId);
+        return jsonRes({ ok: true, code: 201, data: createdData }, 201, env);
+      }
+
+      // --- 2C: LAPORAN STATUS PERANGKAT KASIR (BUTUH X-TENANT-ID & LOGIN CABANG) ---
+      if (method === 'POST' && path === '/api/telemetry/heartbeat') {
+        try {
+          const data = payload && typeof payload === 'object' ? payload : {};
+          const deviceId = String(data.device_id || '').trim().slice(0, 64);
+          if (!deviceId) {
+            return jsonRes({ ok: false, error: 'device_id wajib diisi.' }, 400, env);
+          }
+
+          const deviceLabel = String(data.device_label || '').trim().slice(0, 80);
+          const userName = String(data.user_name || user?.username || '').trim().slice(0, 80);
+          const swVersion = String(data.sw_version || 'unknown').trim().slice(0, 60);
+          const parsedOutbox = Number.parseInt(data.outbox_count, 10);
+          const outboxCount = Math.max(0, Math.min(9999, Number.isNaN(parsedOutbox) ? 0 : parsedOutbox));
+          const lastSyncAt = String(data.last_sync_at || '').trim().slice(0, 40);
+          const nowIso = new Date().toISOString();
+
+          await env.DB.prepare(
+            `INSERT INTO client_heartbeats
+             (tenant_id, device_id, device_label, user_name, sw_version, outbox_count, last_sync_at, last_seen_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(tenant_id, device_id) DO UPDATE SET
+               device_label = excluded.device_label,
+               user_name = excluded.user_name,
+               sw_version = excluded.sw_version,
+               outbox_count = excluded.outbox_count,
+               last_sync_at = CASE WHEN excluded.last_sync_at <> '' THEN excluded.last_sync_at ELSE client_heartbeats.last_sync_at END,
+               last_seen_at = excluded.last_seen_at`
+          ).bind(tenantId, deviceId, deviceLabel, userName, swVersion, outboxCount, lastSyncAt, nowIso).run();
+
+          return jsonRes({ ok: true, code: 200, data: { last_seen_at: nowIso } }, 200, env);
+        } catch (err) {
+          console.error('[TELEMETRY_HEARTBEAT_ERROR]', err);
+          return jsonRes({ ok: false, error: 'Gagal menyimpan status perangkat.' }, 500, env);
+        }
       }
 
       // --- UPDATE STATUS / PELUNASAN ORDER ---
+      if (method === 'POST' && path === '/api/orders/payments') {
+        const orderId = String(payload.order_id || '').trim();
+        const paymentId = String(payload.client_payment_id || crypto.randomUUID()).trim();
+        const amount = Number(payload.amount);
+        const paymentMethod = String(payload.payment_method || '').toUpperCase().trim();
+        const noteText = payload.notes !== undefined ? String(payload.notes).trim() : '';
+      
+        if (!orderId) return jsonRes({ ok: false, error: 'order_id wajib diisi.' }, 400, env);
+        if (!Number.isFinite(amount) || !Number.isInteger(amount) || amount <= 0) {
+          return jsonRes({ ok: false, error: 'Nominal pembayaran harus bilangan bulat lebih dari 0.' }, 400, env);
+        }
+        if (!VALID_PAYMENT_METHODS.includes(paymentMethod)) {
+          return jsonRes({ ok: false, error: 'Metode bayar tidak valid.' }, 400, env);
+        }
+      
+        // Idempotensi: jika request yang sama terkirim ulang saat sinyal lambat
+        const existingPay = await env.DB.prepare(
+          'SELECT order_id FROM order_payments WHERE tenant_id = ? AND payment_id = ?'
+        ).bind(tenantId, paymentId).first();
+        if (existingPay) {
+          const orderData = await getOrderWithPayments(env, tenantId, existingPay.order_id);
+          return jsonRes({ ok: true, code: 200, duplicate: true, data: orderData }, 200, env);
+        }
+      
+        const existingOrder = await env.DB.prepare(
+          'SELECT order_id, grand_total, laundry_status FROM orders WHERE tenant_id = ? AND order_id = ?'
+        ).bind(tenantId, orderId).first();
+        if (!existingOrder) return jsonRes({ ok: false, error: 'Nota tidak ditemukan.' }, 404, env);
+        if (existingOrder.laundry_status === 'BATAL') {
+          return jsonRes({ ok: false, error: 'Nota sudah dibatalkan.' }, 400, env);
+        }
+      
+        const sumRow = await env.DB.prepare(
+          `SELECT COALESCE(SUM(amount), 0) AS total_paid
+           FROM order_payments
+           WHERE tenant_id = ? AND order_id = ? AND status = 'VALID'`
+        ).bind(tenantId, orderId).first();
+      
+        const alreadyPaid = Number(sumRow?.total_paid) || 0;
+        const remaining = Math.max(0, (Number(existingOrder.grand_total) || 0) - alreadyPaid);
+        if (remaining <= 0) return jsonRes({ ok: false, error: 'Nota ini sudah lunas.' }, 400, env);
+        if (amount > remaining) {
+          return jsonRes({ ok: false, error: `Nominal melebihi sisa tagihan (Rp ${remaining}).` }, 400, env);
+        }
+      
+        const parsedPaidAt = payload.paid_at ? Date.parse(payload.paid_at) : NaN;
+        const paidAt = Number.isFinite(parsedPaidAt) ? new Date(parsedPaidAt).toISOString() : new Date().toISOString();
+        const paymentType = amount === remaining ? 'SETTLEMENT' : 'PARTIAL';
+      
+        const insertStmt = env.DB.prepare(
+          `INSERT OR IGNORE INTO order_payments (
+            payment_id, tenant_id, order_id, amount, payment_method,
+            payment_type, status, paid_at, created_by, notes
+          )
+          SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'VALID', ?7, ?8, ?9
+          WHERE EXISTS (
+            SELECT 1 FROM orders
+            WHERE tenant_id = ?2 AND order_id = ?3
+              AND laundry_status != 'BATAL'
+              AND (grand_total - COALESCE((
+                SELECT SUM(amount) FROM order_payments
+                WHERE tenant_id = ?2 AND order_id = ?3 AND status = 'VALID'
+              ), 0)) >= ?4
+          )`
+        ).bind(paymentId, tenantId, orderId, amount, paymentMethod, paymentType, paidAt, user.username, noteText || null);
+      
+        const [insertRes] = await env.DB.batch([
+          insertStmt,
+          syncOrderSummaryStmt(env, tenantId, orderId)
+        ]);
+      
+        if (!insertRes.meta?.changes) {
+          const dupAfterRace = await env.DB.prepare(
+            'SELECT order_id FROM order_payments WHERE tenant_id = ? AND payment_id = ?'
+          ).bind(tenantId, paymentId).first();
+          if (dupAfterRace) {
+            const orderData = await getOrderWithPayments(env, tenantId, dupAfterRace.order_id);
+            return jsonRes({ ok: true, code: 200, duplicate: true, data: orderData }, 200, env);
+          }
+          return jsonRes({ ok: false, error: 'Sisa tagihan sudah berubah, silakan muat ulang nota.' }, 409, env);
+        }
+      
+        const updatedData = await getOrderWithPayments(env, tenantId, orderId);
+        return jsonRes({ ok: true, code: 200, data: updatedData }, 200, env);
+      }
+
+      if (method === 'POST' && path === '/api/orders/payments/void') {
+        if (user.role !== 'OWNER') {
+          return jsonRes({ ok: false, error: 'Hanya Owner yang dapat membatalkan pembayaran.' }, 403, env);
+        }
+      
+        const paymentId = String(payload.payment_id || '').trim();
+        const voidReason = String(payload.void_reason || '').trim();
+        if (!paymentId || !voidReason) {
+          return jsonRes({ ok: false, error: 'payment_id dan alasan pembatalan wajib diisi.' }, 400, env);
+        }
+      
+        const target = await env.DB.prepare(
+          'SELECT order_id, status FROM order_payments WHERE tenant_id = ? AND payment_id = ?'
+        ).bind(tenantId, paymentId).first();
+        if (!target) return jsonRes({ ok: false, error: 'Data pembayaran tidak ditemukan.' }, 404, env);
+        if (target.status !== 'VALID') {
+          return jsonRes({ ok: false, error: 'Pembayaran ini sudah dibatalkan.' }, 400, env);
+        }
+      
+        await env.DB.batch([
+          env.DB.prepare(
+            `UPDATE order_payments
+             SET status = 'VOID', void_reason = ?, voided_at = ?, voided_by = ?
+             WHERE tenant_id = ? AND payment_id = ? AND status = 'VALID'`
+          ).bind(voidReason, new Date().toISOString(), user.username, tenantId, paymentId),
+          syncOrderSummaryStmt(env, tenantId, target.order_id)
+        ]);
+      
+        const updatedData = await getOrderWithPayments(env, tenantId, target.order_id);
+        return jsonRes({ ok: true, code: 200, data: updatedData }, 200, env);
+      }
+      
       if (method === 'PATCH' && path === '/api/orders') {
         const orderId = String(payload.order_id || '').trim();
         const existing = await env.DB.prepare('SELECT * FROM orders WHERE tenant_id = ? AND order_id = ?')
           .bind(tenantId, orderId)
           .first();
         if (!existing) return jsonRes({ ok: false, error: 'Nota tidak ditemukan.' }, 404, env);
-
+      
         const laundryStatus = payload.laundry_status || existing.laundry_status;
         const rackNumber = payload.rack_number !== undefined ? String(payload.rack_number) : existing.rack_number;
-        const paidAmount = payload.paid_amount !== undefined ? Math.max(0, Number(payload.paid_amount)) : Number(existing.paid_amount);
-        const paymentMethod = payload.payment_method || existing.payment_method;
         const notes = payload.notes !== undefined ? String(payload.notes) : existing.notes;
         const grandTotal = Number(existing.grand_total) || 0;
-        const paymentStatus = paidAmount >= grandTotal ? 'LUNAS' : (paidAmount > 0 ? 'DP' : 'BELUM_LUNAS');
-
-        await env.DB.prepare(
-          `UPDATE orders SET laundry_status = ?, rack_number = ?, paid_amount = ?, payment_method = ?, payment_status = ?, notes = ?
-           WHERE tenant_id = ? AND order_id = ?`
-        ).bind(laundryStatus, rackNumber, paidAmount, paymentMethod, paymentStatus, notes, tenantId, orderId).run();
-
-        const updatedRow = await env.DB.prepare('SELECT * FROM orders WHERE tenant_id = ? AND order_id = ?')
-          .bind(tenantId, orderId)
-          .first();
-
-        return jsonRes({ ok: true, code: 200, data: formatOrderRow(updatedRow) }, 200, env);
+      
+        const hasPaidInput = payload.paid_amount !== undefined;
+        const hasMethodInput = payload.payment_method !== undefined;
+        const existingPaid = Number(existing.paid_amount) || 0;
+        const existingMethod = existing.payment_method || (existingPaid > 0 ? 'TUNAI' : 'BELUM_BAYAR');
+        const nextPaid = hasPaidInput ? Number(payload.paid_amount) : existingPaid;
+        const rawNextMethod = hasMethodInput ? String(payload.payment_method).toUpperCase().trim() : existingMethod;
+        const nextMethod = nextPaid === 0 ? 'BELUM_BAYAR' : rawNextMethod;
+      
+        const paymentChanged =
+          (hasPaidInput && nextPaid !== existingPaid) ||
+          (hasMethodInput && nextMethod !== existingMethod);
+      
+        const stmts = [
+          env.DB.prepare(
+            'UPDATE orders SET laundry_status = ?, rack_number = ?, notes = ? WHERE tenant_id = ? AND order_id = ?'
+          ).bind(laundryStatus, rackNumber, notes, tenantId, orderId)
+        ];
+      
+        if (paymentChanged) {
+          if (user.role !== 'OWNER') {
+            return jsonRes({ ok: false, error: 'Koreksi nominal hanya dapat dilakukan oleh Owner.' }, 403, env);
+          }
+          if (!Number.isFinite(nextPaid) || !Number.isInteger(nextPaid) || nextPaid < 0 || nextPaid > grandTotal) {
+            return jsonRes({ ok: false, error: `Nominal koreksi harus 0 hingga Rp ${grandTotal}.` }, 400, env);
+          }
+          if (nextPaid > 0 && !VALID_PAYMENT_METHODS.includes(nextMethod)) {
+            return jsonRes({ ok: false, error: 'Pilih metode bayar TUNAI, QRIS, atau TRANSFER.' }, 400, env);
+          }
+      
+          const reason = String(payload.correction_reason || '').trim();
+          if (!reason) {
+            return jsonRes({ ok: false, error: 'Alasan koreksi pembayaran wajib diisi.' }, 400, env);
+          }
+      
+          const nowIso = new Date().toISOString();
+          stmts.push(
+            env.DB.prepare(
+              `UPDATE order_payments
+               SET status = 'VOID', void_reason = ?, voided_at = ?, voided_by = ?
+               WHERE tenant_id = ? AND order_id = ? AND status = 'VALID'`
+            ).bind(`Koreksi total: ${reason}`, nowIso, user.username, tenantId, orderId)
+          );
+      
+          if (nextPaid > 0) {
+            stmts.push(
+              env.DB.prepare(
+                `INSERT INTO order_payments (
+                  payment_id, tenant_id, order_id, amount, payment_method,
+                  payment_type, status, paid_at, created_by, notes
+                ) VALUES (?, ?, ?, ?, ?, 'CORRECTION', 'VALID', ?, ?, ?)`
+              ).bind(
+                `CORR-${crypto.randomUUID()}`,
+                tenantId,
+                orderId,
+                nextPaid,
+                nextMethod,
+                existing.created_at,
+                user.username,
+                `Koreksi total: ${reason}`
+              )
+            );
+          }
+      
+          stmts.push(syncOrderSummaryStmt(env, tenantId, orderId));
+        }
+      
+        await env.DB.batch(stmts);
+        const updatedData = await getOrderWithPayments(env, tenantId, orderId);
+        return jsonRes({ ok: true, code: 200, data: updatedData }, 200, env);
       }
-
+      
       // --- TAMBAH PENGELUARAN ---
       if (method === 'POST' && path === '/api/expenses') {
         const amount = Number(payload.amount) || 0;
