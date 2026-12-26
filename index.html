@@ -791,7 +791,8 @@
         <!-- ===================================================== -->
         <!-- TAB A: POS KASIR (HP: 1 KOLOM | LAPTOP: 2 KOLOM)       -->
         <!-- ===================================================== -->
-        <main x-show="view === 'pos'" class="p-4 lg:p-6">
+        <main x-show="view === 'pos'" class="bg-[#F4F5F9] lg:bg-transparent p-3 pb-52 lg:p-6 lg:pb-6">
+          <!-- Judul Desktop -->
           <div class="hidden lg:flex lg:items-center lg:justify-between mb-5">
             <div>
               <h2 class="text-lg font-bold text-slate-900">Kasir & Input Transaksi</h2>
@@ -799,22 +800,70 @@
             </div>
           </div>
 
-          <div class="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start">
+          <div class="space-y-3 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start">
+            <!-- Strip Ringkasan Harian (Omzet | Nota | Siap Ambil) -->
+            <div class="lg:col-span-12">
+              <div class="bg-white rounded-2xl border border-slate-200/80 shadow-sm grid grid-cols-3 divide-x divide-slate-200 py-3">
+                <div class="flex flex-col items-center justify-center px-2 text-center">
+                  <div class="flex items-center gap-1 text-[11px] text-slate-500">
+                    <svg class="w-4 h-4 text-slate-600 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M20 12c0 2.21-3.582 4-8 4s-8-1.79-8-4m16 0c0-2.21-3.582-4-8-4s-8 1.79-8 4m16 0v4c0 2.21-3.582 4-8 4s-8-1.79-8-4v-4M4 8c0-2.21 3.582-4 8-4s8 1.79 8 4" />
+                    </svg>
+                    <span>Omzet</span>
+                  </div>
+                  <p class="text-sm font-bold text-[#5B21B6] mt-0.5 truncate max-w-full"
+                     x-text="'Rp ' + formatNum(todayPosStats.revenue)">Rp 0</p>
+                </div>
+
+                <div class="flex flex-col items-center justify-center px-2 text-center">
+                  <div class="flex items-center gap-1 text-sm font-bold text-slate-900">
+                    <svg class="w-4 h-4 text-slate-600 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5l-3-2-3 2-3-2-3 2V5a2 2 0 012-2h8a2 2 0 012 2v16z" />
+                    </svg>
+                    <span x-text="todayPosStats.count">0</span>
+                  </div>
+                  <p class="text-[11px] text-slate-500 mt-0.5">Nota</p>
+                </div>
+
+                <div class="flex flex-col items-center justify-center px-2 text-center">
+                  <div class="flex items-center gap-1 text-sm font-bold text-slate-900">
+                    <svg class="w-4 h-4 text-slate-600 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M12 6a2 2 0 112 2m-2-2v2m0 0l7 5H5l7-5zm-6 5v6a1 1 0 001 1h10a1 1 0 001-1v-6" />
+                    </svg>
+                    <span x-text="todayPosStats.ready">0</span>
+                  </div>
+                  <p class="text-[11px] text-slate-500 mt-0.5">Siap Ambil</p>
+                </div>
+              </div>
+            </div>
+
             <!-- Kolom Kiri -->
-            <div class="space-y-4 lg:col-span-7">
+            <div class="space-y-3 lg:space-y-4 lg:col-span-7">
               <!-- 1. Data Pelanggan -->
               <div class="bg-white p-4 lg:p-5 rounded-2xl shadow-sm border border-slate-200/80 space-y-3">
-                <h2 class="text-sm font-bold text-slate-800">1. Data Pelanggan</h2>
+                <h2 class="text-sm font-bold text-slate-900">1. Data Pelanggan</h2>
                 <div class="grid grid-cols-2 gap-2.5 lg:gap-4">
                   <div class="min-w-0">
-                    <label class="block text-[11px] font-medium text-slate-500 mb-1">No. WhatsApp *</label>
-                    <input type="tel" x-model="pos.customer_wa" @input.debounce.300ms="searchCustomerAuto"
-                           placeholder="08123456789" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-[#6D28D9]" />
+                    <label class="block text-[11px] font-semibold text-slate-700 mb-1.5">
+                      No. WhatsApp <span class="text-rose-500">*</span>
+                    </label>
+                    <div class="relative">
+                      <span class="absolute inset-y-0 left-0 flex items-center pl-2.5 text-slate-500 pointer-events-none">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                          <path stroke-linecap="round" stroke-linejoin="round" d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z" />
+                        </svg>
+                      </span>
+                      <input type="tel" x-model="pos.customer_wa" @input.debounce.300ms="searchCustomerAuto"
+                             placeholder="081234567890"
+                             class="w-full h-10 pl-8 pr-2.5 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#6D28D9]/15 focus:border-[#6D28D9]" />
+                    </div>
                   </div>
                   <div class="min-w-0">
-                    <label class="block text-[11px] font-medium text-slate-500 mb-1">Nama Pelanggan *</label>
+                    <label class="block text-[11px] font-semibold text-slate-700 mb-1.5">
+                      Nama Pelanggan <span class="text-rose-500">*</span>
+                    </label>
                     <input type="text" x-model="pos.customer_name" placeholder="Ibu Sari"
-                           class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-[#6D28D9]" />
+                           class="w-full h-10 px-3 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#6D28D9]/15 focus:border-[#6D28D9]" />
                   </div>
                 </div>
 
@@ -832,59 +881,111 @@
 
               <!-- 2. Pilih Layanan & Foto Cucian -->
               <div class="bg-white p-4 lg:p-5 rounded-2xl shadow-sm border border-slate-200/80 space-y-3">
-                <h2 class="text-sm font-bold text-slate-800">2. Pilih Layanan & Foto Cucian</h2>
-                <div class="flex items-center gap-2 w-full">
-                  <select x-model="pos.selectedServiceId"
-                          class="flex-1 min-w-0 px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white truncate focus:outline-none focus:border-[#6D28D9]">
-                    <template x-for="srv in activeServices" :key="srv.service_id">
-                      <option :value="srv.service_id" x-text="`${srv.name} (Rp${formatNum(srv.price)}/${srv.unit})`"></option>
-                    </template>
-                  </select>
-                  <input type="number" step="0.1" min="0.1" x-model="pos.qty" placeholder="Qty"
-                         class="w-16 lg:w-24 shrink-0 px-2 py-2.5 border border-slate-300 rounded-xl text-sm text-center font-bold text-slate-900 focus:outline-none focus:border-[#6D28D9]" />
-                  <button type="button" @click="addToCart"
-                          class="w-11 lg:w-auto lg:px-4 h-10 shrink-0 bg-[#6D28D9] hover:bg-[#5B21B6] active:scale-95 text-white rounded-xl font-bold text-lg lg:text-sm flex items-center justify-center gap-1 shadow-sm transition">
-                    <span>+</span>
-                    <span class="hidden lg:inline">Tambah</span>
+                <h2 class="text-sm font-bold text-slate-900">2. Pilih Layanan & Foto Cucian</h2>
+
+                <!-- Pencarian Layanan -->
+                <div class="relative">
+                  <span class="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400 pointer-events-none">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
+                    </svg>
+                  </span>
+                  <input type="text" x-model="posServiceQuery" placeholder="Cari layanan..."
+                         class="w-full h-10 pl-9 pr-3 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#6D28D9]/15 focus:border-[#6D28D9]" />
+                </div>
+
+                <!-- Grid Layanan 2 Kolom -->
+                <div class="grid grid-cols-2 gap-2 max-h-52 overflow-y-auto">
+                  <template x-for="srv in filteredPosServices" :key="srv.service_id">
+                    <button type="button" @click="pickPosService(srv)"
+                            :class="(isInCart(srv.service_id) || pos.selectedServiceId === srv.service_id)
+                              ? 'border-[#6D28D9] bg-[#F5F3FF] text-[#5B21B6] font-semibold'
+                              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'"
+                            class="flex items-center justify-between gap-1 px-2.5 py-2.5 rounded-xl border text-left text-xs leading-snug transition min-w-0">
+                      <span class="truncate">
+                        <span x-text="srv.name"></span>
+                        <span class="opacity-80" x-text="` • Rp${formatNum(srv.price)}/${srv.unit}`"></span>
+                      </span>
+                      <svg x-show="isInCart(srv.service_id)" class="w-4 h-4 shrink-0 text-[#6D28D9]" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                      </svg>
+                    </button>
+                  </template>
+                </div>
+
+                <p x-show="filteredPosServices.length === 0" class="text-center py-2 text-xs text-slate-400">
+                  Layanan tidak ditemukan.
+                </p>
+
+                <!-- Stepper Berat / Jumlah -->
+                <div class="flex items-center gap-2 pt-0.5">
+                  <div class="flex items-center h-10 w-36 rounded-xl border border-slate-300 bg-white overflow-hidden focus-within:border-[#6D28D9] focus-within:ring-2 focus-within:ring-[#6D28D9]/15">
+                    <input type="number" step="0.1" min="0" inputmode="decimal"
+                           :value="pos.qty"
+                           @input="if ($event.target.value !== '') applyPosQty($event.target.value)"
+                           @blur="if ($event.target.value === '' || Number($event.target.value) <= 0) applyPosQty(0)"
+                           placeholder="0"
+                           class="w-full h-full px-3 text-sm font-semibold text-slate-900 focus:outline-none" />
+                    <span class="h-full flex items-center px-3 text-xs font-medium text-slate-500 border-l border-slate-200 bg-slate-50/50 shrink-0"
+                          x-text="selectedPosUnit">kg</span>
+                  </div>
+
+                  <button type="button" @click="stepPosQty(-1)"
+                          class="w-10 h-10 shrink-0 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 active:scale-95 text-slate-700 text-lg font-medium flex items-center justify-center transition">
+                    −
+                  </button>
+
+                  <button type="button" @click="stepPosQty(1)"
+                          class="w-10 h-10 shrink-0 rounded-xl bg-[#6D28D9] hover:bg-[#5B21B6] active:scale-95 text-white text-lg font-medium flex items-center justify-center shadow-sm transition">
+                    +
                   </button>
                 </div>
 
-                <!-- Daftar Keranjang -->
-                <div x-show="pos.cart.length === 0" class="hidden lg:block text-center py-6 text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">
-                  Belum ada layanan yang ditambahkan ke keranjang.
-                </div>
-
-                <div x-show="pos.cart.length > 0" class="divide-y divide-slate-100 border-t border-slate-100 pt-2">
+                <!-- Ringkasan Multi-Item Keranjang -->
+                <div x-show="pos.cart.length > 0" class="divide-y divide-slate-100 border-t border-slate-100 pt-1.5">
                   <template x-for="(item, idx) in pos.cart" :key="item.service_id">
-                    <div class="py-2.5 flex items-center justify-between gap-2 text-sm">
+                    <div @click="pos.selectedServiceId = item.service_id; pos.qty = Number(item.qty) || 1"
+                         class="py-2 flex items-center justify-between gap-2 text-xs cursor-pointer rounded-lg px-1 hover:bg-slate-50">
                       <div class="min-w-0">
-                        <p class="font-semibold text-slate-800 truncate" x-text="item.name"></p>
-                        <p class="text-xs text-slate-500" x-text="`${item.qty} ${item.unit} × Rp${formatNum(item.price)}`"></p>
+                        <p class="font-semibold text-slate-800 truncate"
+                           :class="pos.selectedServiceId === item.service_id ? 'text-[#5B21B6]' : ''"
+                           x-text="item.name"></p>
+                        <p class="text-[11px] text-slate-500" x-text="`${item.qty} ${item.unit} × Rp${formatNum(item.price)}`"></p>
                       </div>
-                      <div class="flex items-center gap-2.5 shrink-0">
+                      <div class="flex items-center gap-2 shrink-0">
                         <span class="font-bold text-slate-900" x-text="'Rp' + formatNum(item.total)"></span>
-                        <button @click="removeFromCart(idx)" class="text-rose-500 hover:bg-rose-100 font-bold text-xs px-2 py-1 bg-rose-50 rounded-lg transition">✕</button>
+                        <button type="button" @click.stop="removeFromCart(idx)"
+                                class="text-rose-500 hover:bg-rose-100 font-bold text-[11px] px-2 py-0.5 bg-rose-50 rounded-lg transition">
+                          ✕
+                        </button>
                       </div>
                     </div>
                   </template>
                 </div>
 
-                <!-- Lampirkan Foto Cucian -->
-                <div class="pt-2 border-t border-slate-100 space-y-2">
-                  <div class="flex items-center justify-between">
-                    <label class="text-xs font-semibold text-slate-600">Foto Kondisi / Jumlah Cucian (Opsional)</label>
-                    <span class="text-[10px] text-slate-400">Otomatis dikompresi</span>
-                  </div>
-
-                  <div x-show="!pos.photo_data" class="grid grid-cols-2 gap-2">
-                    <label class="cursor-pointer flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-[#C4B5FD] bg-[#EDE9FE]/60 hover:bg-[#EDE9FE] text-[#5B21B6] text-xs font-semibold transition">
-                      <span>📷 Ambil Foto Kamera</span>
+                <!-- Tombol Foto Kamera & Galeri -->
+                <div class="pt-1 space-y-2">
+                  <div x-show="!pos.photo_data" class="flex items-center flex-wrap gap-2">
+                    <label class="cursor-pointer inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-medium transition">
+                      <svg class="w-4 h-4 text-slate-600" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3 8a2 2 0 012-2h3l1.5-2h5L16 6h3a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V8z" />
+                        <circle cx="12" cy="12.5" r="3" />
+                      </svg>
+                      <span>Foto Kamera</span>
                       <input type="file" accept="image/*" capture="environment" @change="handlePhotoSelect($event)" class="hidden" />
                     </label>
-                    <label class="cursor-pointer flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition">
-                      <span>🖼️ Pilih dari Galeri</span>
+
+                    <label class="cursor-pointer inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-medium transition">
+                      <svg class="w-4 h-4 text-slate-600" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                        <rect x="3" y="4" width="18" height="16" rx="2" />
+                        <circle cx="8.5" cy="9.5" r="1.5" />
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M21 15l-5-5L5 20" />
+                      </svg>
+                      <span>Galeri</span>
                       <input type="file" accept="image/*" @change="handlePhotoSelect($event)" class="hidden" />
                     </label>
+
+                    <span class="text-[11px] text-slate-400">Otomatis dikompresi</span>
                   </div>
 
                   <div x-show="pos.photo_data" class="relative inline-block w-full">
@@ -898,115 +999,94 @@
               </div>
             </div>
 
-            <!-- Kolom Kanan (Pembayaran & Ringkasan Checkout) -->
+            <!-- Kolom Kanan (3. Pembayaran & Catatan) -->
             <div class="lg:col-span-5 lg:sticky lg:top-6">
-              <div class="bg-white p-4 lg:p-5 rounded-2xl shadow-sm border border-slate-200/80 space-y-3.5">
-                <h2 class="text-sm font-bold text-slate-800">3. Promo, Pembayaran & Lokasi Rak</h2>
+              <div class="bg-white p-4 lg:p-5 rounded-2xl shadow-sm border border-slate-200/80 space-y-3">
+                <h2 class="text-sm font-bold text-slate-900">3. Pembayaran & Catatan</h2>
 
-                <!-- Pemilih Promo Diskon (dikontrol dari Kelola Outlet → Promo) -->
-                <div x-show="isPromoFeatureEnabled" class="bg-[#F8FAFC] border border-slate-200/90 p-3 rounded-xl space-y-2">
-                  <div class="flex items-center justify-between gap-2">
-                    <label class="text-[11px] font-bold text-slate-700">Kode / Pilihan Promo</label>
-                    <span class="text-[10px] text-slate-400 shrink-0" x-text="activePromos.length + ' aktif'"></span>
-                  </div>
+                <!-- Akordion Promo Diskon (dikontrol dari Kelola Outlet → Promo) -->
+                <div x-show="isPromoFeatureEnabled" class="rounded-xl border border-slate-200 overflow-hidden">
+                  <button type="button" @click="posPromoOpen = !posPromoOpen"
+                          class="w-full h-11 px-3 flex items-center justify-between gap-2 bg-slate-50/60 hover:bg-slate-50 text-xs font-semibold text-slate-800 transition">
+                    <span class="flex items-center gap-2 min-w-0">
+                      <svg class="w-4 h-4 text-slate-600 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 3l2.2 1.8 2.8-.2 1.2 2.5 2.5 1.2-.2 2.8L22 13.3l-1.8 2.2.2 2.8-2.5 1.2-1.2 2.5-2.8-.2L12 23l-2.2-1.8-2.8.2-1.2-2.5-2.5-1.2.2-2.8L2 13.3l1.8-2.2-.2-2.8 2.5-1.2 1.2-2.5 2.8.2L12 3z" />
+                        <path stroke-linecap="round" d="M9.5 14.5l5-5" />
+                      </svg>
+                      <span class="truncate"
+                            x-text="pos.applied_promo
+                              ? `Promo: ${pos.applied_promo.code} (-Rp ${formatNum(posDiscountAmount)})`
+                              : `Tambah Promo (${activePromos.length} aktif)`"></span>
+                    </span>
+                    <svg :class="(posPromoOpen || pos.applied_promo) ? 'rotate-90' : ''"
+                         class="w-4 h-4 text-slate-500 shrink-0 transition-transform"
+                         fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+                    </svg>
+                  </button>
 
-                  <!-- Form pilih atau ketik kode promo -->
-                  <div x-show="!pos.applied_promo" class="space-y-2">
-                    <select x-show="activePromos.length > 0"
-                            @change="if ($event.target.value) { applyPromoCode($event.target.value); $event.target.value = ''; }"
-                            class="w-full px-2.5 py-2 border border-slate-300 rounded-xl text-xs bg-white text-slate-700 focus:outline-none focus:border-[#6D28D9]">
-                      <option value="">-- Pilih Promo Aktif Outlet --</option>
-                      <template x-for="prm in activePromos" :key="prm.promo_id">
-                        <option :value="prm.code"
-                                x-text="`${prm.code} - ${prm.name} (${prm.discount_type === 'PERCENT' ? prm.discount_value + '%' : 'Rp' + formatNum(prm.discount_value)})${Number(prm.min_subtotal) > 0 ? ' • Min. Rp' + formatNum(prm.min_subtotal) : ''}`"></option>
-                      </template>
-                    </select>
+                  <div x-show="posPromoOpen || pos.applied_promo" class="p-3 bg-white border-t border-slate-200 space-y-2">
+                    <div x-show="!pos.applied_promo" class="space-y-2">
+                      <select x-show="activePromos.length > 0"
+                              @change="if ($event.target.value) { applyPromoCode($event.target.value); $event.target.value = ''; }"
+                              class="w-full px-2.5 py-2 border border-slate-300 rounded-xl text-xs bg-white text-slate-700 focus:outline-none focus:border-[#6D28D9]">
+                        <option value="">-- Pilih Promo Aktif Outlet --</option>
+                        <template x-for="prm in activePromos" :key="prm.promo_id">
+                          <option :value="prm.code"
+                                  x-text="`${prm.code} - ${prm.name} (${prm.discount_type === 'PERCENT' ? prm.discount_value + '%' : 'Rp' + formatNum(prm.discount_value)})${Number(prm.min_subtotal) > 0 ? ' • Min. Rp' + formatNum(prm.min_subtotal) : ''}`"></option>
+                        </template>
+                      </select>
 
-                    <div class="flex gap-1.5">
-                      <input type="text" x-model="pos.promo_code_input" @keydown.enter.prevent="applyPromoCode()"
-                             placeholder="Atau ketik kode promo..."
-                             class="flex-1 min-w-0 px-3 py-1.5 border border-slate-300 rounded-xl text-xs uppercase bg-white focus:outline-none focus:border-[#6D28D9]" />
-                      <button type="button" @click="applyPromoCode()"
-                              class="px-3.5 py-1.5 bg-[#6D28D9] hover:bg-[#5B21B6] text-white font-semibold rounded-xl text-xs shrink-0 transition">
-                        Pakai
-                      </button>
-                    </div>
-                  </div>
-
-                  <!-- Badge Promo Aktif Terpasang -->
-                  <div x-show="pos.applied_promo" class="space-y-1">
-                    <div class="flex items-center justify-between gap-2 bg-[#EDE9FE] border border-[#C4B5FD] px-3 py-2 rounded-xl">
-                      <div class="min-w-0">
-                        <p class="text-xs font-extrabold text-[#5B21B6] truncate">
-                          🏷️ <span x-text="pos.applied_promo?.code"></span> — <span x-text="pos.applied_promo?.name"></span>
-                        </p>
-                        <p class="text-[11px] text-slate-700">
-                          Diskon <span class="font-bold" x-text="pos.applied_promo?.discount_type === 'PERCENT' ? pos.applied_promo?.discount_value + '%' : 'Rp ' + formatNum(pos.applied_promo?.discount_value)"></span>
-                          <span x-show="posDiscountAmount > 0" class="text-[#0D9488] font-bold" x-text="`(-Rp ${formatNum(posDiscountAmount)})`"></span>
-                        </p>
-                      </div>
-                      <button type="button" @click="removeAppliedPromo()"
-                              class="text-xs font-bold text-rose-600 bg-white hover:bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200 shrink-0 transition">
-                        Lepas
-                      </button>
-                    </div>
-                    <p x-show="posPromoWarning" class="text-[11px] font-semibold text-amber-700 px-1" x-text="posPromoWarning"></p>
-                  </div>
-                </div>
-                
-                <!-- Diskon Manual (Rp atau %) & Nomor Rak -->
-                <div class="grid grid-cols-2 gap-2.5">
-                  <div class="min-w-0">
-                    <div class="flex items-center justify-between mb-1">
-                      <label class="text-[11px] text-slate-500">Diskon Manual</label>
-                      <div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-[10px]">
-                        <button type="button" @click="setDiscountType('FIXED')"
-                                :disabled="Boolean(pos.applied_promo)"
-                                :class="pos.discount_type === 'FIXED' ? 'bg-white text-[#5B21B6] font-bold shadow-xs' : 'text-slate-500'"
-                                class="px-1.5 py-0.5 rounded-md disabled:opacity-50">Rp</button>
-                        <button type="button" @click="setDiscountType('PERCENT')"
-                                :disabled="Boolean(pos.applied_promo)"
-                                :class="pos.discount_type === 'PERCENT' ? 'bg-white text-[#5B21B6] font-bold shadow-xs' : 'text-slate-500'"
-                                class="px-1.5 py-0.5 rounded-md disabled:opacity-50">%</button>
+                      <div class="flex gap-1.5">
+                        <input type="text" x-model="pos.promo_code_input" @keydown.enter.prevent="applyPromoCode()"
+                               placeholder="Atau ketik kode promo..."
+                               class="flex-1 min-w-0 px-3 py-1.5 border border-slate-300 rounded-xl text-xs uppercase bg-white focus:outline-none focus:border-[#6D28D9]" />
+                        <button type="button" @click="applyPromoCode()"
+                                class="px-3.5 py-1.5 bg-[#6D28D9] hover:bg-[#5B21B6] text-white font-semibold rounded-xl text-xs shrink-0 transition">
+                          Pakai
+                        </button>
                       </div>
                     </div>
-                    <input type="number" min="0" :max="pos.discount_type === 'PERCENT' ? 100 : undefined"
-                           x-model="pos.discount_input"
-                           :disabled="Boolean(pos.applied_promo)"
-                           @input="syncPosPaidAmount()"
-                           :placeholder="pos.discount_type === 'PERCENT' ? '0 - 100' : '0'"
-                           class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:border-[#6D28D9]" />
-                    <p x-show="!pos.applied_promo && posDiscountAmount > 0"
-                       class="text-[10px] font-semibold text-[#0D9488] mt-0.5"
-                       x-text="`Potongan: -Rp ${formatNum(posDiscountAmount)}`"></p>
-                  </div>
-                  <div class="min-w-0">
-                    <label class="block text-[11px] text-slate-500 mb-1">Nomor Rak / Keranjang</label>
-                    <input type="text" x-model="pos.rack_number" placeholder="Rak A-01"
-                           class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-[#6D28D9]" />
+
+                    <div x-show="pos.applied_promo" class="space-y-1">
+                      <div class="flex items-center justify-between gap-2 bg-[#EDE9FE] border border-[#C4B5FD] px-3 py-2 rounded-xl">
+                        <div class="min-w-0">
+                          <p class="text-xs font-extrabold text-[#5B21B6] truncate">
+                            <span x-text="pos.applied_promo?.code"></span> — <span x-text="pos.applied_promo?.name"></span>
+                          </p>
+                          <p class="text-[11px] text-slate-700">
+                            Diskon <span class="font-bold" x-text="pos.applied_promo?.discount_type === 'PERCENT' ? pos.applied_promo?.discount_value + '%' : 'Rp ' + formatNum(pos.applied_promo?.discount_value)"></span>
+                            <span x-show="posDiscountAmount > 0" class="text-[#0D9488] font-bold" x-text="`(-Rp ${formatNum(posDiscountAmount)})`"></span>
+                          </p>
+                        </div>
+                        <button type="button" @click="removeAppliedPromo()"
+                                class="text-xs font-bold text-rose-600 bg-white hover:bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200 shrink-0 transition">
+                          Lepas
+                        </button>
+                      </div>
+                      <p x-show="posPromoWarning" class="text-[11px] font-semibold text-amber-700 px-1" x-text="posPromoWarning"></p>
+                    </div>
                   </div>
                 </div>
 
-                <div class="grid grid-cols-2 gap-2.5">
-                  <div class="min-w-0">
-                    <label class="block text-[11px] text-slate-500 mb-1">Metode Bayar</label>
-                    <select x-model="pos.payment_method" @change="onPaymentMethodChange()"
-                            class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:border-[#6D28D9]">
-                      <option value="TUNAI">Tunai (Cash)</option>
-                      <option value="QRIS">QRIS</option>
-                      <option value="TRANSFER">Transfer Bank</option>
-                      <option value="BELUM_BAYAR">Belum Bayar (Nanti)</option>
-                    </select>
-                  </div>
-                  <div class="min-w-0">
-                    <label class="block text-[11px] text-slate-500 mb-1">Dibayar (0 = Nanti)</label>
-                    <input type="number" min="0" x-model="pos.paid_amount"
-                           :disabled="pos.payment_method === 'BELUM_BAYAR'"
-                           class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-bold text-[#0D9488] disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:border-[#6D28D9]" />
-                  </div>
+                <!-- Pilihan Metode Bayar (Pil) -->
+                <div class="flex flex-wrap gap-2">
+                  <template x-for="opt in [
+                    { value: 'TUNAI', label: 'Tunai' },
+                    { value: 'QRIS', label: 'QRIS' },
+                    { value: 'TRANSFER', label: 'Transfer' },
+                    { value: 'BELUM_BAYAR', label: 'Bayar Nanti' }
+                  ]" :key="opt.value">
+                    <button type="button" @click="selectPosPaymentMethod(opt.value)"
+                            :class="pos.payment_method === opt.value
+                              ? 'bg-[#6D28D9] text-white border-[#6D28D9] shadow-sm'
+                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'"
+                            class="h-9 px-4 rounded-full border text-xs font-semibold transition"
+                            x-text="opt.label"></button>
+                  </template>
                 </div>
 
-                <!-- Info QRIS Dinamis per Cabang (tampil saat Metode Bayar = QRIS) -->
+                <!-- Info QRIS Dinamis per Cabang -->
                 <div x-show="pos.payment_method === 'QRIS'"
                      class="bg-[#F8FAFC] border border-[#C4B5FD] p-3 rounded-xl text-center space-y-2">
                   <p class="text-[11px] font-bold text-[#5B21B6]"
@@ -1026,7 +1106,7 @@
                   </p>
                 </div>
 
-                <!-- Info Rekening Transfer Dinamis per Cabang (tampil saat Metode Bayar = Transfer Bank) -->
+                <!-- Info Rekening Transfer Dinamis per Cabang -->
                 <div x-show="pos.payment_method === 'TRANSFER'"
                      class="bg-[#F8FAFC] border border-[#C4B5FD] p-3 rounded-xl space-y-1.5">
                   <template x-if="settings.bank_account_number">
@@ -1053,27 +1133,126 @@
                   </p>
                 </div>
 
-                <div>
-                  <label class="block text-[11px] text-slate-500 mb-1">Catatan Khusus (Noda / Parfum)</label>
-                  <input type="text" x-model="pos.notes" placeholder="Pisahkan baju putih, parfum lavender"
-                         class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-[#6D28D9]" />
+                <!-- Uang Diterima & Nominal Cepat -->
+                <div x-show="pos.payment_method !== 'BELUM_BAYAR'" class="space-y-2.5">
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-800 mb-1.5">Uang Diterima (Rp)</label>
+                    <div class="relative">
+                      <span class="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-500 pointer-events-none">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                          <rect x="2" y="6" width="20" height="12" rx="2" />
+                          <circle cx="12" cy="12" r="2.5" />
+                        </svg>
+                      </span>
+                      <input type="number" min="0" x-model="pos.paid_amount" placeholder="0"
+                             class="w-full h-11 pl-9 pr-3 border border-slate-300 rounded-xl text-sm font-bold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#6D28D9]/15 focus:border-[#6D28D9]" />
+                    </div>
+                  </div>
+
+                  <div class="flex flex-wrap gap-2">
+                    <button type="button" @click="setQuickCash(posGrandTotal)"
+                            :class="Number(pos.paid_amount) === Number(posGrandTotal) && posGrandTotal > 0
+                              ? 'border-[#6D28D9] bg-[#F5F3FF] text-[#5B21B6]'
+                              : 'border-slate-300 bg-white text-slate-700'"
+                            class="h-8 px-3 rounded-full border text-xs font-semibold transition">
+                      Uang Pas
+                    </button>
+
+                    <template x-for="preset in [20000, 50000, 100000]" :key="preset">
+                      <button type="button" x-show="pos.payment_method === 'TUNAI'"
+                              @click="setQuickCash(preset)"
+                              :class="Number(pos.paid_amount) === preset
+                                ? 'border-[#6D28D9] bg-[#F5F3FF] text-[#5B21B6]'
+                                : 'border-slate-300 bg-white text-slate-700'"
+                              class="h-8 px-3 rounded-full border text-xs font-semibold transition"
+                              x-text="'Rp ' + formatNum(preset)"></button>
+                    </template>
+                  </div>
                 </div>
 
-                <div class="bg-[#EDE9FE]/65 border border-[#DDD6FE] p-3.5 rounded-xl space-y-1">
-                  <div class="flex justify-between items-center text-xs text-slate-700">
-                    <span class="font-medium">Total Tagihan</span>
-                    <span class="text-lg font-extrabold text-[#5B21B6]" x-text="'Rp ' + formatNum(posGrandTotal)"></span>
-                  </div>
-                  <div class="flex justify-between text-xs text-[#0D9488]" x-show="posChange > 0">
-                    <span class="font-medium">Kembalian</span>
-                    <span class="font-bold" x-text="'Rp ' + formatNum(posChange)"></span>
+                <!-- Toggle Diskon Manual, Nomor Rak & Catatan (ringkas secara default) -->
+                <div class="pt-1 border-t border-slate-100">
+                  <button type="button" @click="posExtraOpen = !posExtraOpen"
+                          class="w-full flex items-center justify-between text-xs font-semibold text-[#5B21B6] py-1">
+                    <span>
+                      Diskon Manual, No. Rak & Catatan
+                      <span x-show="pos.rack_number || pos.notes || (!pos.applied_promo && posDiscountAmount > 0)"
+                            class="ml-1 inline-block w-1.5 h-1.5 rounded-full bg-[#6D28D9] align-middle"></span>
+                    </span>
+                    <span class="text-[11px] font-medium text-slate-400" x-text="posExtraOpen ? 'Tutup' : '+ Atur'"></span>
+                  </button>
+
+                  <div x-show="posExtraOpen" class="pt-2.5 space-y-2.5">
+                    <div class="grid grid-cols-2 gap-2.5">
+                      <div class="min-w-0">
+                        <div class="flex items-center justify-between mb-1">
+                          <label class="text-[11px] text-slate-500">Diskon Manual</label>
+                          <div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-[10px]">
+                            <button type="button" @click="setDiscountType('FIXED')"
+                                    :disabled="Boolean(pos.applied_promo)"
+                                    :class="pos.discount_type === 'FIXED' ? 'bg-white text-[#5B21B6] font-bold shadow-sm' : 'text-slate-500'"
+                                    class="px-1.5 py-0.5 rounded-md disabled:opacity-50">Rp</button>
+                            <button type="button" @click="setDiscountType('PERCENT')"
+                                    :disabled="Boolean(pos.applied_promo)"
+                                    :class="pos.discount_type === 'PERCENT' ? 'bg-white text-[#5B21B6] font-bold shadow-sm' : 'text-slate-500'"
+                                    class="px-1.5 py-0.5 rounded-md disabled:opacity-50">%</button>
+                          </div>
+                        </div>
+                        <input type="number" min="0" :max="pos.discount_type === 'PERCENT' ? 100 : undefined"
+                               x-model="pos.discount_input"
+                               :disabled="Boolean(pos.applied_promo)"
+                               @input="syncPosPaidAmount()"
+                               :placeholder="pos.discount_type === 'PERCENT' ? '0 - 100' : '0'"
+                               class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:border-[#6D28D9]" />
+                        <p x-show="!pos.applied_promo && posDiscountAmount > 0"
+                           class="text-[10px] font-semibold text-[#0D9488] mt-0.5"
+                           x-text="`Potongan: -Rp ${formatNum(posDiscountAmount)}`"></p>
+                      </div>
+                      <div class="min-w-0">
+                        <label class="block text-[11px] text-slate-500 mb-1">Nomor Rak / Keranjang</label>
+                        <input type="text" x-model="pos.rack_number" placeholder="Rak A-01"
+                               class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-[#6D28D9]" />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label class="block text-[11px] text-slate-500 mb-1">Catatan Khusus (Noda / Parfum)</label>
+                      <input type="text" x-model="pos.notes" placeholder="Pisahkan baju putih, parfum lavender"
+                             class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-[#6D28D9]" />
+                    </div>
                   </div>
                 </div>
 
-                <button @click="submitOrder"
-                        class="w-full bg-[#0D9488] hover:bg-[#0F766E] active:scale-[0.99] text-white font-bold py-3.5 rounded-xl shadow-sm text-sm transition">
-                  Simpan Transaksi & Cetak Nota
-                </button>
+                <!-- Bar Checkout (Menempel di atas bottom nav pada HP, normal di dalam kartu pada desktop) -->
+                <div class="fixed bottom-16 inset-x-0 z-30 bg-white border-t border-slate-200 px-4 pt-2.5 pb-3 space-y-2 shadow-[0_-4px_16px_rgba(15,23,42,0.06)] lg:static lg:z-auto lg:border-t lg:border-slate-100 lg:px-0 lg:pt-3 lg:pb-0 lg:shadow-none">
+                  <!-- Baris Kembalian / Sisa Tagihan -->
+                  <div x-show="posChange > 0"
+                       class="flex items-center justify-between px-3 py-1.5 rounded-lg bg-emerald-50 text-[#0D9488] text-xs font-semibold">
+                    <span>Kembalian</span>
+                    <span class="flex items-center gap-1 font-bold">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3 7h18v10H3V7zm4 5h.01M17 12h.01M12 10a2 2 0 100 4 2 2 0 000-4z" />
+                      </svg>
+                      <span x-text="'Rp ' + formatNum(posChange)"></span>
+                    </span>
+                  </div>
+
+                  <div x-show="posChange <= 0 && posGrandTotal > 0 && posRemainingDue > 0"
+                       class="flex items-center justify-between px-3 py-1.5 rounded-lg bg-amber-50 text-amber-700 text-xs font-semibold">
+                    <span x-text="pos.payment_method === 'BELUM_BAYAR' ? 'Bayar Nanti' : 'Sisa Tagihan (DP)'"></span>
+                    <span class="font-bold" x-text="'Rp ' + formatNum(posRemainingDue)"></span>
+                  </div>
+
+                  <div class="flex justify-between items-center px-0.5">
+                    <span class="text-sm font-medium text-slate-800">Total Tagihan</span>
+                    <span class="text-xl font-extrabold text-[#5B21B6]" x-text="'Rp ' + formatNum(posGrandTotal)"></span>
+                  </div>
+
+                  <button type="button" @click="submitOrder"
+                          class="w-full bg-[#0D9488] hover:bg-[#0F766E] active:scale-[0.99] text-white font-bold py-3.5 rounded-xl shadow-sm text-sm transition">
+                    Simpan Nota
+                  </button>
+                </div>
               </div>
             </div>
           </div>
