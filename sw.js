@@ -4,7 +4,7 @@ const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './app.js',
-  './manifest.json'
+  './manifest.json',
   '/assets/logo-loundra.png',
   '/assets/favicon-32.png',
   '/assets/favicon-16.png',
