@@ -5,6 +5,13 @@ const APP_SHELL_ASSETS = [
   './index.html',
   './app.js',
   './manifest.json'
+  '/assets/logo-loundra.png',
+  '/assets/favicon-32.png',
+  '/assets/favicon-16.png',
+  '/assets/apple-touch-icon.png',
+  '/assets/icon-192.png',
+  '/assets/icon-512.png',
+  '/assets/logo-header.png'
 ];
 
 const EXTERNAL_CDN_ASSETS = [
@@ -83,4 +90,13 @@ self.addEventListener('fetch', (event) => {
       return cachedRes || fetchPromise;
     })
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'GET_SW_VERSION') {
+    const port = event.ports && event.ports[0];
+    if (port) {
+      port.postMessage({ version: CACHE_NAME });
+    }
+  }
 });
