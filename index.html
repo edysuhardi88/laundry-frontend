@@ -153,7 +153,7 @@
   
     @page a5_receipt {
       size: A5 portrait;
-      margin: 10mm;
+      margin: 8mm;
     }
   
     @media print {
@@ -176,35 +176,360 @@
         display: none !important;
       }
   
+      body.print-mode-a5 #a5-print-area,
+      body.print-mode-a5 #a5-print-area * {
+        visibility: visible !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+        box-sizing: border-box !important;
+      }
+  
       body.print-mode-a5 #a5-print-area {
         display: block !important;
-        visibility: visible !important;
         position: static !important;
         page: a5_receipt;
         width: 100% !important;
-        max-width: 128mm !important;
+        max-width: 132mm !important;
         margin: 0 auto !important;
-        padding: 5mm !important;
-        border: 1px solid #cbd5e1 !important;
-        border-radius: 6px !important;
-        box-sizing: border-box !important;
+        padding: 0 !important;
         background: #ffffff !important;
-        break-inside: avoid !important;
-        page-break-inside: avoid !important;
+        color: #0f172a !important;
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif !important;
+        font-size: 9pt !important;
+        line-height: 1.38 !important;
       }
   
-      body.print-mode-a5 #a5-print-area pre {
-        visibility: visible !important;
-        margin: 0 !important;
-        width: 100% !important;
-        text-align: left !important;
-        font-family: 'Courier New', Courier, monospace !important;
-        font-size: 9.5pt !important;
-        line-height: 1.35 !important;
-        color: #0f172a !important;
-        white-space: pre-wrap !important;
-        word-break: break-word !important;
-        overflow-wrap: anywhere !important;
+      .inv-sheet {
+        border: 1px solid #cbd5e1;
+        border-radius: 4px;
+        padding: 5.5mm 6mm;
+        background: #ffffff;
+      }
+  
+      .inv-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 10px;
+        padding-bottom: 3.5mm;
+        border-bottom: 2px solid #0f172a;
+      }
+  
+      .inv-outlet-name {
+        font-size: 13.5pt;
+        font-weight: 800;
+        letter-spacing: 0.3px;
+        text-transform: uppercase;
+        color: #0f172a;
+        margin: 0 0 2px 0;
+      }
+  
+      .inv-outlet-sub {
+        font-size: 8pt;
+        color: #475569;
+        margin: 1px 0 0 0;
+      }
+  
+      .inv-doc-meta {
+        text-align: right;
+        flex-shrink: 0;
+      }
+  
+      .inv-doc-title {
+        font-size: 11.5pt;
+        font-weight: 800;
+        letter-spacing: 1px;
+        text-transform: uppercase;
+        color: #1e293b;
+        margin: 0;
+      }
+  
+      .inv-doc-no {
+        font-size: 9pt;
+        font-weight: 700;
+        font-family: 'Courier New', Courier, monospace;
+        color: #0f172a;
+        margin: 2px 0 4px 0;
+      }
+  
+      .inv-stamp {
+        display: inline-block;
+        padding: 2px 8px;
+        border: 1.5px solid #0f172a;
+        border-radius: 3px;
+        font-size: 7.5pt;
+        font-weight: 800;
+        letter-spacing: 0.8px;
+        text-transform: uppercase;
+      }
+  
+      .inv-stamp-lunas {
+        border-color: #0f766e;
+        color: #0f766e;
+        background: #f0fdfa;
+      }
+  
+      .inv-stamp-dp {
+        border-color: #b45309;
+        color: #b45309;
+        background: #fffbeb;
+      }
+  
+      .inv-stamp-unpaid {
+        border-color: #be123c;
+        color: #be123c;
+        background: #fff1f2;
+      }
+  
+      .inv-stamp-batal {
+        border-color: #475569;
+        color: #475569;
+        background: #f1f5f9;
+      }
+  
+      .inv-info-grid {
+        display: grid;
+        grid-template-columns: 1.15fr 1fr;
+        gap: 4mm;
+        margin: 3.5mm 0;
+        padding: 2.8mm 3.5mm;
+        border: 1px solid #e2e8f0;
+        border-radius: 3px;
+        background: #f8fafc;
+      }
+  
+      .inv-info-heading {
+        font-size: 7pt;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.6px;
+        color: #64748b;
+        margin: 0 0 2px 0;
+      }
+  
+      .inv-customer-name {
+        font-size: 9.5pt;
+        font-weight: 700;
+        color: #0f172a;
+        margin: 0;
+      }
+  
+      .inv-info-line {
+        font-size: 8pt;
+        color: #334155;
+        margin: 1px 0 0 0;
+      }
+  
+      .inv-meta-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 8pt;
+      }
+  
+      .inv-meta-table td {
+        padding: 1px 0;
+        vertical-align: top;
+      }
+  
+      .inv-meta-label {
+        color: #64748b;
+        width: 44%;
+      }
+  
+      .inv-meta-value {
+        color: #0f172a;
+        font-weight: 600;
+        text-align: right;
+      }
+  
+      .inv-table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 3mm 0 3.5mm 0;
+        font-size: 8.5pt;
+      }
+  
+      .inv-table thead {
+        display: table-header-group;
+      }
+  
+      .inv-table th {
+        background: #f1f5f9;
+        color: #1e293b;
+        font-weight: 700;
+        font-size: 7.5pt;
+        text-transform: uppercase;
+        letter-spacing: 0.3px;
+        padding: 2mm 2.2mm;
+        border-top: 1px solid #334155;
+        border-bottom: 1px solid #334155;
+        text-align: left;
+      }
+  
+      .inv-table td {
+        padding: 2.1mm 2.2mm;
+        border-bottom: 1px solid #e2e8f0;
+        vertical-align: top;
+        color: #0f172a;
+      }
+  
+      .inv-table tr {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+  
+      .inv-num {
+        text-align: right !important;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+  
+      .inv-center {
+        text-align: center !important;
+      }
+  
+      .inv-bottom-grid {
+        display: grid;
+        grid-template-columns: 1.15fr 1fr;
+        gap: 4.5mm;
+        align-items: start;
+        margin-top: 2mm;
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+  
+      .inv-pay-box {
+        border: 1px solid #e2e8f0;
+        border-radius: 3px;
+        padding: 2.5mm 3mm;
+      }
+  
+      .inv-pay-title {
+        font-size: 7.5pt;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        color: #334155;
+        margin: 0 0 2mm 0;
+        padding-bottom: 1mm;
+        border-bottom: 1px dashed #cbd5e1;
+      }
+  
+      .inv-pay-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 6px;
+        font-size: 7.8pt;
+        padding: 1.2mm 0;
+        border-bottom: 1px dotted #e2e8f0;
+      }
+  
+      .inv-pay-row:last-child {
+        border-bottom: none;
+      }
+  
+      .inv-pay-meta {
+        color: #475569;
+      }
+  
+      .inv-note-box {
+        margin-top: 2.5mm;
+        padding: 2mm 2.5mm;
+        border-left: 2px solid #94a3b8;
+        background: #f8fafc;
+        font-size: 7.6pt;
+        color: #334155;
+      }
+  
+      .inv-totals-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 8.5pt;
+      }
+  
+      .inv-totals-table td {
+        padding: 1.4mm 1mm;
+        color: #334155;
+      }
+  
+      .inv-totals-grand td {
+        border-top: 1.5px solid #0f172a;
+        border-bottom: 1.5px solid #0f172a;
+        padding: 2mm 1mm;
+        font-size: 9.5pt;
+        font-weight: 800;
+        color: #0f172a;
+      }
+  
+      .inv-totals-due td {
+        font-weight: 700;
+        color: #0f172a;
+        padding-top: 1.8mm;
+        border-top: 1px dashed #cbd5e1;
+      }
+  
+      .inv-due-alert {
+        color: #be123c !important;
+      }
+  
+      .inv-due-ok {
+        color: #0f766e !important;
+      }
+  
+      .inv-track {
+        margin-top: 3.5mm;
+        padding: 2.2mm 3mm;
+        border: 1px dashed #cbd5e1;
+        border-radius: 3px;
+        background: #f8fafc;
+        font-size: 7.6pt;
+        color: #334155;
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+  
+      .inv-track-url {
+        font-family: 'Courier New', Courier, monospace;
+        font-size: 7.4pt;
+        color: #0f172a;
+        word-break: break-all;
+        margin-top: 1px;
+      }
+  
+      .inv-signatures {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12mm;
+        margin-top: 5.5mm;
+        text-align: center;
+        font-size: 8pt;
+        color: #334155;
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+  
+      .inv-sign-space {
+        height: 15mm;
+        border-bottom: 1px solid #94a3b8;
+        margin: 0 6mm 1.5mm 6mm;
+      }
+  
+      .inv-sign-name {
+        font-weight: 700;
+        color: #0f172a;
+      }
+  
+      .inv-footer {
+        margin-top: 4mm;
+        padding-top: 2mm;
+        border-top: 1px solid #e2e8f0;
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 7pt;
+        color: #64748b;
+        break-inside: avoid;
+        page-break-inside: avoid;
       }
     }
   </style>
@@ -2977,7 +3302,7 @@
                   class="bg-[#5B21B6] hover:bg-[#4C1D95] text-white font-semibold py-2.5 rounded-xl text-xs transition">
             Cetak Bluetooth (RawBT)
           </button>
-          <button type="button" @click="window.printReceiptA5()"
+          <button type="button" @click="window.printReceiptA5(receiptModal.order, receiptModal.text58mm, validOrderPayments(receiptModal.order))"
                   class="bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold py-2.5 rounded-xl text-xs transition">
             Print Biasa / PDF
           </button>
@@ -3070,24 +3395,415 @@
 
   <div id="a5-print-area"></div>
   <script>
-    window.printReceiptA5 = function () {
-      const src = document.querySelector('pre#print-area');
+    window.printReceiptA5 = function (order, text58mm, validPayments) {
+      const OUTLET_ADDRESS = ''; // Opsional, isi alamat outlet jika ingin tampil di kop nota
+  
       const area = document.getElementById('a5-print-area');
-      if (!src || !area) {
-        alert('Elemen struk atau wadah cetak A5 belum ditemukan.');
+      const src = document.querySelector('pre#print-area');
+      const rawText = String(text58mm || (src ? src.textContent : '') || '');
+      const o = order && typeof order === 'object' ? order : {};
+  
+      if (!area || (!rawText.trim() && !o.order_id)) {
+        alert('Data nota belum tersedia.');
         return;
       }
   
-      const rawText = src.textContent || '';
-      if (!rawText.trim()) {
-        alert('Isi struk masih kosong.');
-        return;
+      const esc = function (v) {
+        return String(v ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      };
+  
+      const parseIdNum = function (s) {
+        return Number(String(s || '').replace(/[^\d]/g, '')) || 0;
+      };
+  
+      const fmtRp = function (n) {
+        return 'Rp ' + Math.round(Number(n) || 0).toLocaleString('id-ID');
+      };
+  
+      const fmtDate = function (val) {
+        if (!val) return '';
+        const d = new Date(val);
+        if (Number.isNaN(d.getTime())) return String(val);
+        return d.toLocaleString('id-ID', {
+          timeZone: 'Asia/Makassar',
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit'
+        });
+      };
+  
+      const parseText58mm = function (txt) {
+        const info = {
+          outletName: '',
+          outletWa: '',
+          outletAddress: '',
+          orderId: '',
+          createdLabel: '',
+          estLabel: '',
+          customerName: '',
+          customerWa: '',
+          rackNumber: '',
+          cashierName: '',
+          items: [],
+          subtotal: 0,
+          discount: 0,
+          grandTotal: 0,
+          paidAmount: 0,
+          remaining: 0,
+          method: '',
+          status: '',
+          payments: [],
+          trackUrl: ''
+        };
+  
+        const lines = String(txt || '').replace(/\r/g, '').split('\n');
+        const blocks = [];
+        let cur = [];
+  
+        for (let i = 0; i < lines.length; i++) {
+          if (/^-{5,}$/.test(lines[i].trim())) {
+            if (cur.length) blocks.push(cur);
+            cur = [];
+          } else {
+            cur.push(lines[i]);
+          }
+        }
+        if (cur.length) blocks.push(cur);
+  
+        // Kop outlet
+        if (blocks[0]) {
+          const extra = [];
+          blocks[0].forEach(function (l) {
+            const t = l.trim();
+            if (!t) return;
+            if (!info.outletName) {
+              info.outletName = t;
+            } else if (/^(wa|hp|telp|phone)\s*:/i.test(t)) {
+              info.outletWa = t.replace(/^(wa|hp|telp|phone)\s*:\s*/i, '');
+            } else {
+              extra.push(t);
+            }
+          });
+          info.outletAddress = extra.join(', ');
+        }
+  
+        // Metadata nota
+        if (blocks[1]) {
+          blocks[1].forEach(function (l) {
+            const m = l.trim().match(/^([A-Za-z.\s/]+?)\s*:\s*(.+)$/);
+            if (!m) return;
+            const k = m[1].toLowerCase().trim();
+            const v = m[2].trim();
+            if (k === 'nota' || k === 'no' || k === 'no. nota' || k === 'invoice') info.orderId = v;
+            else if (k === 'tgl' || k === 'tanggal') info.createdLabel = v;
+            else if (k === 'est' || k === 'estimasi') info.estLabel = v;
+            else if (k === 'plg' || k === 'pelanggan') info.customerName = v;
+            else if (k === 'wa' || k === 'hp') info.customerWa = v;
+            else if (k === 'rak' || k === 'no. rak') info.rackNumber = v;
+            else if (k === 'kasir' || k === 'petugas') info.cashierName = v;
+          });
+        }
+  
+        // Daftar layanan
+        if (blocks[2]) {
+          let pendingName = '';
+          blocks[2].forEach(function (l) {
+            const t = l.trim();
+            if (!t) return;
+            const m = t.match(/^(.+?)\s*[xX×]\s*(?:Rp\.?\s*)?([\d.,]+)\s+(?:Rp\.?\s*)?([\d.,]+)$/);
+            if (m) {
+              info.items.push({
+                name: pendingName || 'Layanan Laundry',
+                qtyText: m[1].trim(),
+                unitPrice: parseIdNum(m[2]),
+                subtotal: parseIdNum(m[3])
+              });
+              pendingName = '';
+            } else {
+              pendingName = pendingName ? pendingName + ' ' + t : t;
+            }
+          });
+          if (pendingName) {
+            info.items.push({ name: pendingName, qtyText: '-', unitPrice: 0, subtotal: 0 });
+          }
+        }
+  
+        // Blok total, riwayat pembayaran, ringkasan, dan footer
+        for (let b = 3; b < blocks.length; b++) {
+          const bLines = blocks[b].map(function (l) { return l.trim(); }).filter(Boolean);
+          if (!bLines.length) continue;
+  
+          if (/^rincian pembayaran/i.test(bLines[0])) {
+            for (let j = 1; j < bLines.length; j++) {
+              if (/^belum ada pembayaran/i.test(bLines[j])) break;
+              const dateMethod = bLines[j];
+              const detailLine = bLines[j + 1] || '';
+              const amtMatch = detailLine.match(/^(.*?)\s+Rp\.?\s*([\d.,]+)$/i);
+              if (amtMatch) {
+                info.payments.push({
+                  label: dateMethod,
+                  desc: amtMatch[1].trim(),
+                  amount: parseIdNum(amtMatch[2])
+                });
+                j++;
+              } else {
+                info.payments.push({ label: dateMethod, desc: '', amount: 0 });
+              }
+            }
+            continue;
+          }
+  
+          const trackIdx = bLines.findIndex(function (l) { return /cek status/i.test(l); });
+          if (trackIdx !== -1) {
+            const urlParts = [];
+            for (let j = trackIdx + 1; j < bLines.length; j++) {
+              if (/terima kasih|harap|simpan nota/i.test(bLines[j])) break;
+              urlParts.push(bLines[j]);
+            }
+            info.trackUrl = urlParts.join('');
+            continue;
+          }
+  
+          bLines.forEach(function (l) {
+            if (/^subtotal\b/i.test(l)) info.subtotal = parseIdNum(l);
+            else if (/^(diskon|potongan|promo)\b/i.test(l)) info.discount = parseIdNum(l);
+            else if (/^total dibayar\b/i.test(l)) info.paidAmount = parseIdNum(l);
+            else if (/^sisa tagihan\b/i.test(l)) info.remaining = parseIdNum(l);
+            else if (/^total\b/i.test(l)) info.grandTotal = parseIdNum(l);
+            else if (/^metode\b/i.test(l)) info.method = l.replace(/^metode\s*/i, '').trim();
+            else if (/^status\b/i.test(l)) info.status = l.replace(/^status\s*/i, '').trim();
+          });
+        }
+  
+        return info;
+      };
+  
+      const parsed = parseText58mm(rawText);
+  
+      // Ambil item dari order jika tersedia, jika tidak pakai hasil bacaan struk
+      let items = [];
+      const rawItems = o.items ?? o.items_json;
+      if (Array.isArray(rawItems)) {
+        items = rawItems;
+      } else if (typeof rawItems === 'string' && rawItems.trim()) {
+        try {
+          const dec = JSON.parse(rawItems);
+          if (Array.isArray(dec)) items = dec;
+        } catch (e) {}
       }
   
-      area.innerHTML = '';
-      const pre = document.createElement('pre');
-      pre.textContent = rawText.replace(/^\n+|\n+$/g, '');
-      area.appendChild(pre);
+      const normItems = items.length
+        ? items.map(function (it) {
+            const qty = it.qty ?? it.quantity ?? it.weight ?? '';
+            const unit = it.unit || it.unit_label || '';
+            const unitPrice = Number(it.unit_price ?? it.price ?? it.rate ?? 0);
+            const subtotal = Number(
+              it.subtotal ?? it.line_total ?? it.total ?? (unitPrice * (Number(qty) || 1))
+            );
+            const qtyText = qty !== '' ? String(qty) + (unit ? ' ' + unit : '') : '-';
+            return {
+              name: it.service_name || it.name || it.item_name || it.title || 'Layanan Laundry',
+              qtyText: qtyText,
+              unitPrice: unitPrice,
+              subtotal: subtotal
+            };
+          })
+        : parsed.items;
+  
+      const outletName = o.outlet_name || parsed.outletName || 'OUTLET LAUNDRY';
+      const outletWa = o.outlet_wa || parsed.outletWa || '';
+      const outletAddress = OUTLET_ADDRESS || o.outlet_address || parsed.outletAddress || '';
+      const orderId = o.order_id || parsed.orderId || '-';
+      const customerName = o.customer_name || parsed.customerName || '-';
+      const customerWa = o.customer_wa || o.phone_wa || parsed.customerWa || '';
+      const customerAddress = o.customer_address || '';
+      const createdLabel = o.created_at ? fmtDate(o.created_at) : (parsed.createdLabel || '-');
+      const estVal = o.estimated_done || o.estimated_at || o.due_date || o.pickup_estimate || '';
+      const estLabel = estVal ? fmtDate(estVal) : (parsed.estLabel || '-');
+      const rackNumber = o.rack_number || parsed.rackNumber || '';
+      const cashierName = o.created_by || parsed.cashierName || '';
+      const noteText = o.notes || o.note || '';
+  
+      const itemsSum = normItems.reduce(function (acc, it) { return acc + (Number(it.subtotal) || 0); }, 0);
+      const grandTotal = o.grand_total != null ? Number(o.grand_total) : (parsed.grandTotal || itemsSum);
+      let subtotal = o.subtotal != null ? Number(o.subtotal) : (parsed.subtotal || itemsSum || grandTotal);
+      let discount = o.discount_amount != null
+        ? Number(o.discount_amount)
+        : (o.discount != null ? Number(o.discount) : parsed.discount);
+      if (!discount && subtotal > grandTotal) discount = subtotal - grandTotal;
+      if (subtotal < grandTotal) subtotal = grandTotal + discount;
+  
+      const paidAmount = o.paid_amount != null ? Number(o.paid_amount) : parsed.paidAmount;
+      const remaining = Math.max(0, grandTotal - paidAmount);
+  
+      const isCanceled = String(o.laundry_status || '').toUpperCase() === 'BATAL';
+      let statusLabel = 'BELUM LUNAS';
+      let statusClass = 'inv-stamp-unpaid';
+      if (isCanceled) {
+        statusLabel = 'BATAL';
+        statusClass = 'inv-stamp-batal';
+      } else if (grandTotal > 0 && remaining === 0) {
+        statusLabel = 'LUNAS';
+        statusClass = 'inv-stamp-lunas';
+      } else if (paidAmount > 0) {
+        statusLabel = 'DP';
+        statusClass = 'inv-stamp-dp';
+      }
+  
+      const typeMap = {
+        INITIAL: 'DP / Awal',
+        INSTALLMENT: 'Cicilan',
+        SETTLEMENT: 'Pelunasan',
+        FULL: 'Pembayaran Lunas'
+      };
+  
+      const ledgerRows = Array.isArray(validPayments) && validPayments.length
+        ? validPayments.map(function (p) {
+            const dt = p.paid_at_label || fmtDate(p.paid_at) || '-';
+            const method = p.payment_method || '-';
+            const desc = typeMap[String(p.payment_type || '').toUpperCase()] || p.payment_type || 'Pembayaran';
+            return {
+              label: dt + ' · ' + method,
+              desc: desc,
+              amount: Number(p.amount) || 0
+            };
+          })
+        : parsed.payments;
+  
+      const trackUrl = (o.tenant_id && o.order_id)
+        ? window.location.origin + '/?track=' + encodeURIComponent(o.tenant_id) + '/' + encodeURIComponent(o.order_id)
+        : parsed.trackUrl;
+  
+      const itemsHtml = normItems.length
+        ? normItems.map(function (it, idx) {
+            return (
+              '<tr>' +
+                '<td class="inv-center">' + (idx + 1) + '</td>' +
+                '<td>' + esc(it.name) + '</td>' +
+                '<td class="inv-center">' + esc(it.qtyText) + '</td>' +
+                '<td class="inv-num">' + (it.unitPrice ? esc(fmtRp(it.unitPrice)) : '-') + '</td>' +
+                '<td class="inv-num">' + (it.subtotal ? esc(fmtRp(it.subtotal)) : '-') + '</td>' +
+              '</tr>'
+            );
+          }).join('')
+        : '<tr><td colspan="5" class="inv-center">Belum ada rincian layanan</td></tr>';
+  
+      const paymentsHtml = ledgerRows.length
+        ? ledgerRows.map(function (p) {
+            return (
+              '<div class="inv-pay-row">' +
+                '<div>' +
+                  '<div style="font-weight:600;color:#0f172a;">' + esc(p.label) + '</div>' +
+                  (p.desc ? '<div class="inv-pay-meta">' + esc(p.desc) + '</div>' : '') +
+                '</div>' +
+                '<div class="inv-num" style="font-weight:700;color:#0f172a;">' + esc(fmtRp(p.amount)) + '</div>' +
+              '</div>'
+            );
+          }).join('')
+        : '<p class="inv-pay-meta" style="margin:0;font-size:7.8pt;">Belum ada pembayaran tercatat.</p>';
+  
+      const printedAt = fmtDate(new Date().toISOString());
+  
+      area.innerHTML =
+        '<div class="inv-sheet">' +
+          '<div class="inv-header">' +
+            '<div>' +
+              '<h1 class="inv-outlet-name">' + esc(outletName) + '</h1>' +
+              (outletAddress ? '<p class="inv-outlet-sub">' + esc(outletAddress) + '</p>' : '') +
+              (outletWa ? '<p class="inv-outlet-sub">WhatsApp: ' + esc(outletWa) + '</p>' : '') +
+            '</div>' +
+            '<div class="inv-doc-meta">' +
+              '<p class="inv-doc-title">Nota Transaksi</p>' +
+              '<p class="inv-doc-no">' + esc(orderId) + '</p>' +
+              '<span class="inv-stamp ' + statusClass + '">' + esc(statusLabel) + '</span>' +
+            '</div>' +
+          '</div>' +
+  
+          '<div class="inv-info-grid">' +
+            '<div>' +
+              '<p class="inv-info-heading">Kepada Pelanggan</p>' +
+              '<p class="inv-customer-name">' + esc(customerName) + '</p>' +
+              (customerWa ? '<p class="inv-info-line">Telp / WA: ' + esc(customerWa) + '</p>' : '') +
+              (customerAddress ? '<p class="inv-info-line">' + esc(customerAddress) + '</p>' : '') +
+            '</div>' +
+            '<div>' +
+              '<p class="inv-info-heading">Informasi Nota</p>' +
+              '<table class="inv-meta-table">' +
+                '<tr><td class="inv-meta-label">Tanggal Masuk</td><td class="inv-meta-value">' + esc(createdLabel) + '</td></tr>' +
+                '<tr><td class="inv-meta-label">Estimasi Selesai</td><td class="inv-meta-value">' + esc(estLabel) + '</td></tr>' +
+                (rackNumber ? '<tr><td class="inv-meta-label">No. Rak</td><td class="inv-meta-value">' + esc(rackNumber) + '</td></tr>' : '') +
+                (cashierName ? '<tr><td class="inv-meta-label">Kasir</td><td class="inv-meta-value">' + esc(cashierName) + '</td></tr>' : '') +
+              '</table>' +
+            '</div>' +
+          '</div>' +
+  
+          '<table class="inv-table">' +
+            '<thead>' +
+              '<tr>' +
+                '<th class="inv-center" style="width:7%;">No</th>' +
+                '<th style="width:41%;">Layanan</th>' +
+                '<th class="inv-center" style="width:14%;">Qty</th>' +
+                '<th class="inv-num" style="width:19%;">Harga</th>' +
+                '<th class="inv-num" style="width:19%;">Subtotal</th>' +
+              '</tr>' +
+            '</thead>' +
+            '<tbody>' + itemsHtml + '</tbody>' +
+          '</table>' +
+  
+          '<div class="inv-bottom-grid">' +
+            '<div>' +
+              '<div class="inv-pay-box">' +
+                '<p class="inv-pay-title">Riwayat Pembayaran</p>' +
+                paymentsHtml +
+              '</div>' +
+              (noteText ? '<div class="inv-note-box"><strong>Catatan:</strong> ' + esc(noteText) + '</div>' : '') +
+            '</div>' +
+            '<div>' +
+              '<table class="inv-totals-table">' +
+                '<tr><td>Subtotal</td><td class="inv-num">' + esc(fmtRp(subtotal)) + '</td></tr>' +
+                (discount > 0 ? '<tr><td>Diskon</td><td class="inv-num">-' + esc(fmtRp(discount)) + '</td></tr>' : '') +
+                '<tr class="inv-totals-grand"><td>TOTAL</td><td class="inv-num">' + esc(fmtRp(grandTotal)) + '</td></tr>' +
+                '<tr><td>Total Dibayar</td><td class="inv-num">' + esc(fmtRp(paidAmount)) + '</td></tr>' +
+                '<tr class="inv-totals-due">' +
+                  '<td>Sisa Tagihan</td>' +
+                  '<td class="inv-num ' + (remaining > 0 ? 'inv-due-alert' : 'inv-due-ok') + '">' + esc(fmtRp(remaining)) + '</td>' +
+                '</tr>' +
+              '</table>' +
+            '</div>' +
+          '</div>' +
+  
+          (trackUrl
+            ? '<div class="inv-track">' +
+                '<strong>Cek status cucian online:</strong>' +
+                '<div class="inv-track-url">' + esc(trackUrl) + '</div>' +
+              '</div>'
+            : '') +
+  
+          '<div class="inv-signatures">' +
+            '<div>' +
+              '<div>Pelanggan,</div>' +
+              '<div class="inv-sign-space"></div>' +
+              '<div class="inv-sign-name">' + esc(customerName) + '</div>' +
+            '</div>' +
+            '<div>' +
+              '<div>Hormat kami,</div>' +
+              '<div class="inv-sign-space"></div>' +
+              '<div class="inv-sign-name">' + esc(cashierName || outletName) + '</div>' +
+            '</div>' +
+          '</div>' +
+  
+          '<div class="inv-footer">' +
+            '<span>Simpan nota ini sebagai bukti transaksi dan pengambilan resmi.</span>' +
+            '<span style="white-space:nowrap;">Dicetak: ' + esc(printedAt) + '</span>' +
+          '</div>' +
+        '</div>';
   
       const cleanup = function () {
         document.body.classList.remove('print-mode-a5');
