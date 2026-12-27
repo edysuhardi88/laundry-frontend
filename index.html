@@ -3077,7 +3077,10 @@
         return;
       }
   
-      const rawText = src.tagName === 'PRE' ? src.textContent : src.innerText;
+      const rawText =
+        src.tagName === 'TEXTAREA' || src.tagName === 'INPUT'
+          ? src.value
+          : (src.innerText || src.textContent || '');
       if (!String(rawText || '').trim()) {
         alert('Isi struk masih kosong.');
         return;
