@@ -3001,7 +3001,7 @@ function laundryApp() {
       if (!this.trackForm.tenant && this.tenantId) {
         this.trackForm.tenant = this.tenantId;
       }
-      this.view === 'track' = true;
+      this.view = 'track';
     },
     
     async fetchPublicTracking() {
