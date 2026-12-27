@@ -1543,7 +1543,7 @@ function laundryApp() {
     buildPaymentText58mm(order, width = 32) {
       const line = '-'.repeat(width);
       const valid = this.validOrderPayments(order);
-      const paidAmount = Number(order.paid_amount) || 0;
+      const paidAmount = Number(order?.paid_amount) || 0;
       const grandTotal = Number(order?.grand_total) || 0;
       const remaining = this.orderRemaining(order);
       const statusLabel = String(
