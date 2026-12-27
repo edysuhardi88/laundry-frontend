@@ -1904,6 +1904,142 @@ function laundryApp() {
       this.notify('Mengirim struk ke aplikasi RawBT...');
     },
 
+    printTagViaRawBT(bagCount = 1, customNote = '') {
+      const isAndroid = /Android/i.test(navigator.userAgent);
+      if (!isAndroid) {
+        return this.notify('Cetak Bluetooth RawBT hanya berjalan di HP/Tablet Android. Gunakan Print Biasa di perangkat ini.', 'error');
+      }
+
+      try {
+        const order = this.receiptModal?.order || null;
+        const text58mm = String(this.receiptModal?.text58mm || '');
+        const totalBags = Math.max(1, Math.min(20, parseInt(bagCount, 10) || 1));
+        const inputNote = String(customNote || '').trim();
+
+        const data = typeof window.buildOrderTagData === 'function'
+          ? window.buildOrderTagData(order, text58mm, totalBags, inputNote)
+          : null;
+
+        let rawItems = order?.items;
+        if (!Array.isArray(rawItems) && typeof order?.items_json === 'string') {
+          try { rawItems = JSON.parse(order.items_json); } catch (_) { rawItems = []; }
+        }
+        if (rawItems && !Array.isArray(rawItems) && Array.isArray(rawItems.items)) {
+          rawItems = rawItems.items;
+        }
+
+        const fallbackItems = Array.isArray(rawItems)
+          ? rawItems.filter((it) => it !== null && it !== undefined).map((it) => {
+              if (typeof it !== 'object') return { name: String(it), qtyText: '-' };
+              const qty = it.qty ?? it.quantity ?? it.weight ?? '';
+              const unit = it.unit || it.unit_label || '';
+              return {
+                name: String(it.service_name || it.name || it.item_name || it.title || 'Layanan Laundry'),
+                qtyText: qty !== '' ? `${qty}${unit ? ' ' + unit : ''}` : '-'
+              };
+            })
+          : [];
+
+        const outletName = String(data?.outletName || order?.outlet_name || this.user?.outlet_name || 'OUTLET LAUNDRY');
+        const orderId = String(data?.orderId || order?.order_id || order?.id || '-');
+        const customerName = String(data?.customerName || order?.customer_name || '-');
+        const estLabel = String(data?.estLabel || order?.estimated_done || order?.estimated_at || order?.est_done || '-');
+        const createdLabel = String(data?.createdLabel || order?.created_at || '-');
+        const rackNumber = String(data?.rackNumber || order?.rack_number || order?.rack || '').trim();
+        const isExpress = data
+          ? Boolean(data.isExpress)
+          : Boolean(order?.is_express || /express|kilat/i.test(String(order?.service_speed || order?.priority || '')));
+        const note = String(inputNote || data?.note || order?.note || order?.notes || '').trim();
+        const items = Array.isArray(data?.items) && data.items.length ? data.items : fallbackItems;
+
+        if (orderId === '-' && customerName === '-' && !items.length) {
+          return this.notify('Data transaksi untuk nota tag belum tersedia.', 'error');
+        }
+
+        const wrap = (str, width) => {
+          const words = String(str ?? '').split(/\s+/).filter(Boolean);
+          const out = [];
+          let line = '';
+          words.forEach((w) => {
+            if (!line) line = w;
+            else if ((line + ' ' + w).length <= width) line += ' ' + w;
+            else {
+              out.push(line);
+              line = w;
+            }
+          });
+          if (line) out.push(line);
+          return out.length ? out : [''];
+        };
+
+        const center = (str, width) => {
+          const s = String(str ?? '').slice(0, width);
+          const pad = Math.max(0, Math.floor((width - s.length) / 2));
+          return ' '.repeat(pad) + s;
+        };
+
+        const sepEq = '================================';
+        const sepDash = '--------------------------------';
+        const sections = [];
+
+        for (let i = 1; i <= totalBags; i++) {
+          const bagLabel = totalBags > 1 ? `BAG ${i}/${totalBags}` : 'TAG 1/1';
+          const lines = [
+            center(outletName.toUpperCase(), 32),
+            center(`NOTA TAG - ${bagLabel}`, 32),
+            sepEq,
+            center(orderId, 32),
+            center(isExpress ? '*** KILAT / EXPRESS ***' : '[ REGULER ]', 32),
+            sepDash,
+            `Plg : ${customerName}`,
+            `Est : ${estLabel}`,
+            `Tgl : ${createdLabel}`
+          ];
+          if (rackNumber) lines.push(`Rak : ${rackNumber}`);
+          lines.push(sepDash);
+          lines.push('ITEM TANPA HARGA:');
+
+          if (items.length) {
+            items.forEach((it) => {
+              wrap(`- ${it.qtyText || '-'} ${it.name || 'Layanan'}`, 32).forEach((wl) => {
+                lines.push(wl);
+              });
+            });
+          } else {
+            lines.push('- Rincian item belum tercatat');
+          }
+
+          if (note) {
+            lines.push(sepDash);
+            wrap(`Catatan: ${note}`, 32).forEach((wl) => {
+              lines.push(wl);
+            });
+          }
+
+          lines.push(sepDash);
+          lines.push(center('Jepit di kantong luar', 32));
+          lines.push('', '', '');
+          sections.push(lines.join('\n'));
+        }
+
+        const rawText = '\x1B\x40' + sections.join(sepEq + '\n\n');
+        const bytes = new TextEncoder().encode(rawText);
+        let binary = '';
+        bytes.forEach((b) => { binary += String.fromCharCode(b); });
+        const base64 = btoa(binary);
+
+        const link = document.createElement('a');
+        link.href = `rawbt:base64,${base64}`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+
+        this.notify(`Mengirim ${totalBags} nota tag ke aplikasi RawBT...`);
+      } catch (err) {
+        this.notify('Gagal mencetak nota tag: ' + (err?.message || err), 'error');
+      }
+    },
+
     sendWhatsAppReceipt(order) {
       if (!order) return;
       const waPhone = String(order.customer_wa || '').replace(/\D/g, '').replace(/^0/, '62');
