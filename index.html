@@ -3628,7 +3628,7 @@
         
             <div class="grid grid-cols-2 gap-2">
               <button type="button"
-                      @click="typeof window.printOrderTagRawBT === 'function' ? window.printOrderTagRawBT(receiptModal.order, receiptModal.text58mm, bagCount, tagNote) : alert('Fungsi Tag RawBT belum dimuat. Muat ulang paksa halaman.')"
+                      @click="printTagViaRawBT(bagCount, tagNote)"
                       class="bg-[#5B21B6] hover:bg-[#4C1D95] text-white font-semibold py-2 rounded-lg text-[11px] transition">
                 Tag RawBT 58mm
               </button>
