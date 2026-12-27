@@ -150,10 +150,19 @@
     #a5-print-area {
       display: none;
     }
+
+    #tag-print-area {
+      display: none;
+    }
   
     @page a5_receipt {
       size: A5 portrait;
       margin: 8mm;
+    }
+
+    @page tag_58mm {
+      size: 58mm auto;
+      margin: 2mm;
     }
   
     @media print {
@@ -530,6 +539,192 @@
         color: #64748b;
         break-inside: avoid;
         page-break-inside: avoid;
+      }
+
+      /* Letakkan di dalam blok @media print yang sudah ada */
+      body.print-mode-tag {
+        display: block !important;
+        width: auto !important;
+        height: auto !important;
+        min-height: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+        overflow: visible !important;
+      }
+      
+      body.print-mode-tag > :not(#tag-print-area) {
+        display: none !important;
+      }
+      
+      body.print-mode-tag #tag-print-area,
+      body.print-mode-tag #tag-print-area * {
+        visibility: visible !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+        box-sizing: border-box !important;
+      }
+      
+      body.print-mode-tag #tag-print-area {
+        display: block !important;
+        position: static !important;
+        page: tag_58mm;
+        width: 54mm !important;
+        margin: 0 auto !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+        color: #000000 !important;
+        font-family: Arial, Helvetica, sans-serif !important;
+        line-height: 1.25 !important;
+      }
+      
+      .tag-card {
+        width: 100%;
+        border: 1.5px solid #000000;
+        padding: 2.5mm;
+        margin-bottom: 3mm;
+        page-break-inside: avoid;
+        break-inside: avoid;
+        page-break-after: always;
+        break-after: page;
+      }
+      
+      .tag-card:last-child {
+        margin-bottom: 0;
+        page-break-after: auto;
+        break-after: auto;
+      }
+      
+      .tag-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 4px;
+        font-size: 7pt;
+        font-weight: 700;
+        text-transform: uppercase;
+        padding-bottom: 1.5mm;
+        border-bottom: 1px dashed #000000;
+      }
+      
+      .tag-bag {
+        border: 1px solid #000000;
+        padding: 1px 4px;
+        font-size: 7.5pt;
+        white-space: nowrap;
+      }
+      
+      .tag-order-id {
+        font-family: 'Courier New', Courier, monospace;
+        font-size: 13pt;
+        font-weight: 900;
+        text-align: center;
+        letter-spacing: 0.4px;
+        margin: 2mm 0 1.5mm 0;
+      }
+      
+      .tag-badge-row {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-bottom: 2mm;
+      }
+      
+      .tag-badge {
+        display: inline-block;
+        padding: 1.5px 6px;
+        font-size: 7.5pt;
+        font-weight: 800;
+        text-transform: uppercase;
+        border: 1.5px solid #000000;
+      }
+      
+      .tag-badge-express {
+        background: #000000;
+        color: #ffffff;
+      }
+      
+      .tag-rack {
+        display: inline-block;
+        padding: 1.5px 6px;
+        font-size: 7.5pt;
+        font-weight: 800;
+        border: 1.5px dashed #000000;
+      }
+      
+      .tag-customer {
+        border-top: 1px solid #000000;
+        border-bottom: 1px solid #000000;
+        padding: 1.8mm 0;
+        margin-bottom: 1.8mm;
+        text-align: center;
+      }
+      
+      .tag-label {
+        font-size: 6.5pt;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.4px;
+      }
+      
+      .tag-customer-name {
+        font-size: 11.5pt;
+        font-weight: 900;
+        margin-top: 1px;
+        word-break: break-word;
+      }
+      
+      .tag-meta {
+        font-size: 7.5pt;
+        margin-bottom: 1.8mm;
+      }
+      
+      .tag-meta-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 4px;
+        margin-bottom: 1px;
+      }
+      
+      .tag-meta-est {
+        font-size: 8.5pt;
+        font-weight: 800;
+      }
+      
+      .tag-items {
+        border-top: 1px dashed #000000;
+        padding-top: 1.5mm;
+        margin-bottom: 1.5mm;
+      }
+      
+      .tag-item-list {
+        margin: 1mm 0 0 0;
+        padding-left: 3.5mm;
+        font-size: 7.5pt;
+      }
+      
+      .tag-item-list li {
+        margin-bottom: 1px;
+        word-break: break-word;
+      }
+      
+      .tag-note {
+        border: 1px dashed #000000;
+        padding: 1.5mm;
+        font-size: 7.2pt;
+        margin-top: 1.5mm;
+        word-break: break-word;
+      }
+      
+      .tag-foot {
+        border-top: 1px dashed #000000;
+        margin-top: 1.8mm;
+        padding-top: 1.2mm;
+        text-align: center;
+        font-size: 6.5pt;
+        font-weight: 700;
       }
     }
   </style>
@@ -3262,6 +3457,64 @@
             Print Biasa / PDF
           </button>
         </div>
+        <div x-data="{ openTag: false, bagCount: 1, tagNote: '' }"
+             x-effect="if (!receiptModal.open) { openTag = false; bagCount = 1; tagNote = ''; }"
+             class="pt-2 border-t border-slate-100 space-y-2">
+          <button type="button"
+                  @click="openTag = !openTag"
+                  class="w-full bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 font-semibold py-2 px-3 rounded-xl text-xs flex items-center justify-between transition">
+            <span>Cetak Nota Tag Cucian</span>
+            <span x-text="openTag ? 'Tutup' : 'Buka'"></span>
+          </button>
+        
+          <div x-show="openTag" x-cloak class="bg-[#F8FAFC] border border-slate-200 rounded-xl p-3 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <label for="tag-bag-count" class="text-[11px] font-semibold text-slate-700">Jumlah Kantong</label>
+              <div class="flex items-center gap-1.5">
+                <button type="button"
+                        @click="bagCount = Math.max(1, (parseInt(bagCount, 10) || 1) - 1)"
+                        class="w-7 h-7 rounded-lg bg-white border border-slate-300 text-slate-700 font-bold text-sm leading-none">
+                  −
+                </button>
+                <input id="tag-bag-count"
+                       type="number"
+                       min="1"
+                       max="20"
+                       inputmode="numeric"
+                       x-model.number="bagCount"
+                       class="w-12 h-7 text-center rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-900" />
+                <button type="button"
+                        @click="bagCount = Math.min(20, (parseInt(bagCount, 10) || 1) + 1)"
+                        class="w-7 h-7 rounded-lg bg-white border border-slate-300 text-slate-700 font-bold text-sm leading-none">
+                  +
+                </button>
+              </div>
+            </div>
+        
+            <div>
+              <label for="tag-note-input" class="block text-[11px] font-semibold text-slate-700 mb-1">Catatan Khusus Tag</label>
+              <input id="tag-note-input"
+                     type="text"
+                     maxlength="80"
+                     x-model.trim="tagNote"
+                     placeholder="Contoh: pisahkan warna luntur, gantung"
+                     class="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-[11px] text-slate-900 placeholder:text-slate-400/80" />
+            </div>
+        
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button"
+                      @click="window.printOrderTagRawBT(receiptModal.order, receiptModal.text58mm, bagCount, tagNote)"
+                      class="bg-[#5B21B6] hover:bg-[#4C1D95] text-white font-semibold py-2 rounded-lg text-[11px] transition">
+                Tag RawBT 58mm
+              </button>
+              <button type="button"
+                      @click="window.printOrderTag(receiptModal.order, receiptModal.text58mm, bagCount, tagNote)"
+                      class="bg-slate-800 hover:bg-slate-900 text-white font-semibold py-2 rounded-lg text-[11px] transition">
+                Print Tag 58mm
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -3766,6 +4019,295 @@
       window.addEventListener('afterprint', cleanup, { once: true });
       document.body.classList.add('print-mode-a5');
       window.print();
+    };
+  </script>
+
+  <div id="tag-print-area"></div>
+  <script>
+    window.buildOrderTagData = function (order, text58mm, bagCount, customNote) {
+      const src = document.querySelector('pre#print-area');
+      const rawText = String(text58mm || (src ? src.textContent : '') || '');
+      const o = order && typeof order === 'object' ? order : {};
+  
+      const fmtDate = function (val) {
+        if (!val) return '';
+        const d = new Date(val);
+        if (Number.isNaN(d.getTime())) return String(val);
+        return d.toLocaleString('id-ID', {
+          timeZone: 'Asia/Makassar',
+          day: '2-digit',
+          month: 'short',
+          hour: '2-digit',
+          minute: '2-digit'
+        });
+      };
+  
+      const lines = rawText.replace(/\r/g, '').split('\n');
+      const blocks = [];
+      let cur = [];
+      for (let i = 0; i < lines.length; i++) {
+        if (/^-{5,}$/.test(lines[i].trim())) {
+          if (cur.length) blocks.push(cur);
+          cur = [];
+        } else {
+          cur.push(lines[i]);
+        }
+      }
+      if (cur.length) blocks.push(cur);
+  
+      const parsed = {
+        outletName: '',
+        orderId: '',
+        createdLabel: '',
+        estLabel: '',
+        customerName: '',
+        rackNumber: '',
+        items: []
+      };
+  
+      if (blocks[0]) {
+        const firstLine = blocks[0].map(function (l) { return l.trim(); }).find(Boolean);
+        if (firstLine) parsed.outletName = firstLine;
+      }
+  
+      if (blocks[1]) {
+        blocks[1].forEach(function (l) {
+          const m = l.trim().match(/^([A-Za-z.\s/]+?)\s*:\s*(.+)$/);
+          if (!m) return;
+          const k = m[1].toLowerCase().trim();
+          const v = m[2].trim();
+          if (k === 'nota' || k === 'no' || k === 'no. nota' || k === 'invoice') parsed.orderId = v;
+          else if (k === 'tgl' || k === 'tanggal') parsed.createdLabel = v;
+          else if (k === 'est' || k === 'estimasi') parsed.estLabel = v;
+          else if (k === 'plg' || k === 'pelanggan') parsed.customerName = v;
+          else if (k === 'rak' || k === 'no. rak') parsed.rackNumber = v;
+        });
+      }
+  
+      if (blocks[2]) {
+        let pendingName = '';
+        blocks[2].forEach(function (l) {
+          const t = l.trim();
+          if (!t) return;
+          const m = t.match(/^(.+?)\s*[xX×]\s*(?:Rp\.?\s*)?[\d.,]+\s+(?:Rp\.?\s*)?[\d.,]+$/);
+          if (m) {
+            parsed.items.push({
+              name: pendingName || 'Layanan Laundry',
+              qtyText: m[1].trim()
+            });
+            pendingName = '';
+          } else {
+            pendingName = pendingName ? pendingName + ' ' + t : t;
+          }
+        });
+        if (pendingName) {
+          parsed.items.push({ name: pendingName, qtyText: '-' });
+        }
+      }
+  
+      let items = [];
+      const rawItems = o.items ?? o.items_json;
+      if (Array.isArray(rawItems)) {
+        items = rawItems;
+      } else if (typeof rawItems === 'string' && rawItems.trim()) {
+        try {
+          const dec = JSON.parse(rawItems);
+          if (Array.isArray(dec)) items = dec;
+        } catch (e) {}
+      }
+  
+      const normItems = items.length
+        ? items.map(function (it) {
+            const qty = it.qty ?? it.quantity ?? it.weight ?? '';
+            const unit = it.unit || it.unit_label || '';
+            const qtyText = qty !== '' ? String(qty) + (unit ? ' ' + unit : '') : '-';
+            return {
+              name: it.service_name || it.name || it.item_name || it.title || 'Layanan Laundry',
+              qtyText: qtyText
+            };
+          })
+        : parsed.items;
+  
+      const estVal = o.estimated_done || o.estimated_at || o.due_date || o.pickup_estimate || '';
+      const isExpress = /express|kilat|sameday|same day|urgent|vip|3\s*jam|6\s*jam/i.test(
+        [
+          o.service_type || '',
+          o.priority || '',
+          normItems.map(function (it) { return it.name; }).join(' ')
+        ].join(' ')
+      );
+  
+      return {
+        outletName: o.outlet_name || parsed.outletName || 'OUTLET LAUNDRY',
+        orderId: o.order_id || parsed.orderId || '-',
+        customerName: o.customer_name || parsed.customerName || '-',
+        createdLabel: o.created_at ? fmtDate(o.created_at) : (parsed.createdLabel || '-'),
+        estLabel: estVal ? fmtDate(estVal) : (parsed.estLabel || '-'),
+        rackNumber: o.rack_number || parsed.rackNumber || '',
+        note: String(customNote || o.notes || o.note || '').trim(),
+        isExpress: isExpress,
+        items: normItems,
+        totalBags: Math.max(1, Math.min(20, parseInt(bagCount, 10) || 1))
+      };
+    };
+  
+    window.printOrderTag = function (order, text58mm, bagCount, customNote) {
+      const area = document.getElementById('tag-print-area');
+      if (!area) {
+        alert('Wadah cetak nota tag belum ditemukan.');
+        return;
+      }
+  
+      const data = window.buildOrderTagData(order, text58mm, bagCount, customNote);
+      if (data.orderId === '-' && data.customerName === '-' && !data.items.length) {
+        alert('Data transaksi untuk nota tag belum tersedia.');
+        return;
+      }
+  
+      const esc = function (v) {
+        return String(v ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      };
+  
+      const itemsHtml = data.items.length
+        ? data.items.map(function (it) {
+            return '<li><strong>' + esc(it.qtyText) + '</strong> · ' + esc(it.name) + '</li>';
+          }).join('')
+        : '<li>Rincian item belum tercatat</li>';
+  
+      const cards = [];
+      for (let i = 1; i <= data.totalBags; i++) {
+        const bagLabel = data.totalBags > 1 ? 'BAG ' + i + '/' + data.totalBags : 'TAG 1/1';
+        cards.push(
+          '<div class="tag-card">' +
+            '<div class="tag-head">' +
+              '<span>' + esc(data.outletName) + '</span>' +
+              '<span class="tag-bag">' + esc(bagLabel) + '</span>' +
+            '</div>' +
+            '<div class="tag-order-id">' + esc(data.orderId) + '</div>' +
+            '<div class="tag-badge-row">' +
+              '<span class="tag-badge ' + (data.isExpress ? 'tag-badge-express' : '') + '">' +
+                (data.isExpress ? 'KILAT / EXPRESS' : 'REGULER') +
+              '</span>' +
+              (data.rackNumber ? '<span class="tag-rack">RAK: ' + esc(data.rackNumber) + '</span>' : '') +
+            '</div>' +
+            '<div class="tag-customer">' +
+              '<div class="tag-label">Pelanggan</div>' +
+              '<div class="tag-customer-name">' + esc(data.customerName) + '</div>' +
+            '</div>' +
+            '<div class="tag-meta">' +
+              '<div class="tag-meta-row tag-meta-est"><span>Selesai</span><span>' + esc(data.estLabel) + '</span></div>' +
+              '<div class="tag-meta-row"><span>Masuk</span><span>' + esc(data.createdLabel) + '</span></div>' +
+            '</div>' +
+            '<div class="tag-items">' +
+              '<div class="tag-label">Item Tanpa Harga</div>' +
+              '<ul class="tag-item-list">' + itemsHtml + '</ul>' +
+            '</div>' +
+            (data.note ? '<div class="tag-note"><strong>Catatan:</strong> ' + esc(data.note) + '</div>' : '') +
+            '<div class="tag-foot">Jepit pada kantong luar / keranjang</div>' +
+          '</div>'
+        );
+      }
+  
+      area.innerHTML = cards.join('');
+  
+      const cleanup = function () {
+        document.body.classList.remove('print-mode-tag');
+      };
+      window.addEventListener('afterprint', cleanup, { once: true });
+      document.body.classList.remove('print-mode-a5');
+      document.body.classList.add('print-mode-tag');
+      window.print();
+    };
+  
+    window.printOrderTagRawBT = function (order, text58mm, bagCount, customNote) {
+      const data = window.buildOrderTagData(order, text58mm, bagCount, customNote);
+      if (data.orderId === '-' && data.customerName === '-' && !data.items.length) {
+        alert('Data transaksi untuk nota tag belum tersedia.');
+        return;
+      }
+  
+      const wrap = function (str, width) {
+        const words = String(str || '').split(/\s+/).filter(Boolean);
+        const out = [];
+        let line = '';
+        words.forEach(function (w) {
+          if (!line) {
+            line = w;
+          } else if ((line + ' ' + w).length <= width) {
+            line += ' ' + w;
+          } else {
+            out.push(line);
+            line = w;
+          }
+        });
+        if (line) out.push(line);
+        return out.length ? out : [''];
+      };
+  
+      const center = function (str, width) {
+        const s = String(str || '').slice(0, width);
+        const pad = Math.max(0, Math.floor((width - s.length) / 2));
+        return ' '.repeat(pad) + s;
+      };
+  
+      const sepEq = '================================';
+      const sepDash = '--------------------------------';
+      const sections = [];
+  
+      for (let i = 1; i <= data.totalBags; i++) {
+        const bagLabel = data.totalBags > 1 ? 'BAG ' + i + '/' + data.totalBags : 'TAG 1/1';
+        const lines = [
+          center(data.outletName.toUpperCase(), 32),
+          center('NOTA TAG - ' + bagLabel, 32),
+          sepEq,
+          center(data.orderId, 32),
+          center(data.isExpress ? '*** KILAT / EXPRESS ***' : '[ REGULER ]', 32),
+          sepDash,
+          'Plg : ' + data.customerName,
+          'Est : ' + data.estLabel,
+          'Tgl : ' + data.createdLabel
+        ];
+        if (data.rackNumber) lines.push('Rak : ' + data.rackNumber);
+        lines.push(sepDash);
+        lines.push('ITEM TANPA HARGA:');
+  
+        if (data.items.length) {
+          data.items.forEach(function (it) {
+            wrap('- ' + it.qtyText + ' ' + it.name, 32).forEach(function (wl) {
+              lines.push(wl);
+            });
+          });
+        } else {
+          lines.push('- Rincian item belum tercatat');
+        }
+  
+        if (data.note) {
+          lines.push(sepDash);
+          wrap('Catatan: ' + data.note, 32).forEach(function (wl) {
+            lines.push(wl);
+          });
+        }
+  
+        lines.push(sepDash);
+        lines.push(center('Jepit di kantong luar', 32));
+        lines.push('');
+        lines.push('');
+        lines.push('');
+        sections.push(lines.join('\n'));
+      }
+  
+      const payload = sections.join(sepEq + '\n\n');
+      const bytes = new TextEncoder().encode(payload);
+      let binary = '';
+      for (let i = 0; i < bytes.length; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      window.location.href = 'rawbt:base64,' + btoa(binary);
     };
   </script>
   
