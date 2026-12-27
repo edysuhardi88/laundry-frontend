@@ -707,42 +707,99 @@ function laundryApp() {
       return this.services.filter((s) => s.is_active === true || String(s.is_active).toUpperCase() === 'TRUE');
     },
 
+    posAutoFilledName: '',
+    posAutoFilledWa: '',
+    _custSearchSeq: 0,
+    
+    normalizeWaLocal(raw) {
+      const digits = String(raw || '').replace(/\D/g, '');
+      if (!digits) return '';
+      if (digits.startsWith('0')) return '62' + digits.slice(1);
+      if (digits.startsWith('8')) return '62' + digits;
+      return digits;
+    },
+    
+    findLocalCustomerByWa(normWa) {
+      if (!normWa) return null;
+      const hit = (this.orders || []).find((o) => this.normalizeWaLocal(o.customer_wa) === normWa);
+      return hit
+        ? { name: hit.customer_name || '', phone_wa: hit.customer_wa || '', address: hit.customer_address || '' }
+        : null;
+    },
+    
+    applyAutoCustomer(cust, normWa) {
+      const curName = String(this.pos.customer_name || '').trim();
+      const canOverwrite = !curName || curName === this.posAutoFilledName;
+      if (!canOverwrite) return;
+    
+      this.pos.customer_name = cust.name || '';
+      this.posAutoFilledName = cust.name || '';
+      this.posAutoFilledWa = normWa;
+      if (cust.address && 'customer_address' in this.pos && !this.pos.customer_address) {
+        this.pos.customer_address = cust.address;
+      }
+    },
+    
+    clearAutoCustomerIfStale(normWa) {
+      if (this.posAutoFilledWa && this.posAutoFilledWa !== normWa) {
+        if (this.pos.customer_name === this.posAutoFilledName) {
+          this.pos.customer_name = '';
+        }
+        this.posAutoFilledName = '';
+        this.posAutoFilledWa = '';
+      }
+    },
+    
     async searchCustomerAuto() {
-      const q = this.pos.customer_wa.trim();
-      if (q.length < 4) {
+      const raw = String(this.pos.customer_wa || '').trim();
+      const normWa = this.normalizeWaLocal(raw);
+      const digits = raw.replace(/\D/g, '');
+    
+      if (digits.length < 4) {
+        this.clearAutoCustomerIfStale('');
         this.customers = [];
         return;
       }
-
-      // Cari dari riwayat order lokal terlebih dahulu agar tetap jalan saat offline
-      const localMap = new Map();
-      for (const o of this.orders) {
-        if (String(o.customer_wa || '').includes(q) || String(o.customer_name || '').toLowerCase().includes(q.toLowerCase())) {
-          if (!localMap.has(o.customer_wa)) {
-            localMap.set(o.customer_wa, {
-              customer_id: 'LOC-' + o.customer_wa,
-              name: o.customer_name,
-              phone_wa: o.customer_wa,
-              address: o.customer_address || ''
-            });
-          }
-        }
+    
+      this.clearAutoCustomerIfStale(normWa);
+    
+      // Isi instan dari cache orders jika nomor sudah cocok persis
+      const localMatch = this.findLocalCustomerByWa(normWa);
+      if (localMatch) {
+        this.applyAutoCustomer(localMatch, normWa);
       }
-      this.customers = Array.from(localMap.values()).slice(0, 8);
-
-      if (!navigator.onLine) return;
+    
+      // Tetap cek server agar pelanggan lama di luar 150 nota terakhir ikut ditemukan
+      const seq = ++this._custSearchSeq;
       try {
-        const remote = await this.apiFetch(`/api/customers?search=${encodeURIComponent(q)}`);
-        if (Array.isArray(remote) && remote.length > 0) {
-          this.customers = remote;
+        // Sesuaikan baris ini dengan fetch / helper API yang dipakai searchCustomerAuto sebelumnya
+        const res = await this.apiRequest(`/api/customers?search=${encodeURIComponent(normWa)}`);
+        if (seq !== this._custSearchSeq) return;
+    
+        const list = Array.isArray(res) ? res : (res?.data || []);
+        const exact = list.find((c) => this.normalizeWaLocal(c.phone_wa) === normWa);
+    
+        if (exact) {
+          this.applyAutoCustomer(exact, normWa);
+          this.customers = [];
+        } else if (!localMatch) {
+          this.customers = list;
         }
-      } catch {}
+      } catch {
+        if (seq !== this._custSearchSeq) return;
+        if (!localMatch) this.customers = [];
+      }
     },
-
+    
     selectCustomer(c) {
-      this.pos.customer_name = c.name;
-      this.pos.customer_wa = c.phone_wa;
-      this.pos.customer_address = c.address || '';
+      const normWa = this.normalizeWaLocal(c.phone_wa);
+      this.pos.customer_wa = c.phone_wa || '';
+      this.pos.customer_name = c.name || '';
+      this.posAutoFilledName = c.name || '';
+      this.posAutoFilledWa = normWa;
+      if (c.address && 'customer_address' in this.pos) {
+        this.pos.customer_address = c.address;
+      }
       this.customers = [];
     },
 
@@ -1109,6 +1166,7 @@ function laundryApp() {
         this.pos.rack_number = '';
         this.pos.notes = '';
         this.pos.photo_data = '';
+        this.posAutoFilledName = ''; this.posAutoFilledWa = '';
       };
 
       const saveOfflineFallback = () => {
@@ -1151,6 +1209,116 @@ function laundryApp() {
       } finally {
         this.loading = false;
       }
+    },
+
+    posServiceQuery: '',
+    posPromoOpen: false,
+    posExtraOpen: false,
+    
+    get filteredPosServices() {
+      const q = String(this.posServiceQuery || '').trim().toLowerCase();
+      const list = this.activeServices || [];
+      return q ? list.filter((s) => String(s.name || '').toLowerCase().includes(q)) : list;
+    },
+    
+    get selectedPosUnit() {
+      const srv = (this.activeServices || []).find((s) => s.service_id === this.pos.selectedServiceId);
+      return srv?.unit || 'kg';
+    },
+    
+    get todayPosStats() {
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Makassar' });
+      let revenue = 0;
+      let count = 0;
+      let ready = 0;
+      for (const o of (this.orders || [])) {
+        if (o.laundry_status === 'SIAP_AMBIL') ready++;
+        if (o.laundry_status === 'BATAL') continue;
+        const d = o.created_at
+          ? new Date(o.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Makassar' })
+          : '';
+        if (d === today) {
+          count++;
+          revenue += Number(o.grand_total) || 0;
+        }
+      }
+      return { revenue, count, ready };
+    },
+    
+    get posRemainingDue() {
+      if (this.pos.payment_method === 'BELUM_BAYAR') return Number(this.posGrandTotal) || 0;
+      return Math.max(0, (Number(this.posGrandTotal) || 0) - (Number(this.pos.paid_amount) || 0));
+    },
+    
+    isInCart(serviceId) {
+      return (this.pos.cart || []).some((i) => i.service_id === serviceId);
+    },
+    
+    pickPosService(srv) {
+      this.pos.selectedServiceId = srv.service_id;
+      const existing = (this.pos.cart || []).find((i) => i.service_id === srv.service_id);
+      if (existing) {
+        this.pos.qty = Number(existing.qty) || 1;
+      } else {
+        this.pos.qty = 1;
+        this.pos.cart.push({
+          service_id: srv.service_id,
+          name: srv.name,
+          unit: srv.unit,
+          price: Number(srv.price) || 0,
+          qty: 1,
+          total: Number(srv.price) || 0
+        });
+      }
+      if (typeof this.syncPosPaidAmount === 'function') this.syncPosPaidAmount();
+    },
+    
+    applyPosQty(rawVal) {
+      const srv = (this.activeServices || []).find((s) => s.service_id === this.pos.selectedServiceId);
+      if (!srv) return;
+      let qty = parseFloat(String(rawVal).replace(',', '.'));
+      if (!Number.isFinite(qty)) return;
+      qty = Math.round(qty * 10) / 10;
+    
+      if (qty <= 0) {
+        const idx = (this.pos.cart || []).findIndex((i) => i.service_id === srv.service_id);
+        if (idx >= 0) this.removeFromCart(idx);
+        this.pos.qty = 0;
+      } else {
+        this.pos.qty = qty;
+        const total = Math.round(qty * (Number(srv.price) || 0));
+        const existing = (this.pos.cart || []).find((i) => i.service_id === srv.service_id);
+        if (existing) {
+          existing.qty = qty;
+          existing.total = total;
+        } else {
+          this.pos.cart.push({
+            service_id: srv.service_id,
+            name: srv.name,
+            unit: srv.unit,
+            price: Number(srv.price) || 0,
+            qty,
+            total
+          });
+        }
+      }
+      if (typeof this.syncPosPaidAmount === 'function') this.syncPosPaidAmount();
+    },
+    
+    stepPosQty(direction) {
+      const step = String(this.selectedPosUnit).toLowerCase() === 'kg' ? 0.5 : 1;
+      const cur = Number(this.pos.qty) || 0;
+      const next = Math.max(0, Math.round((cur + (direction > 0 ? step : -step)) * 10) / 10);
+      this.applyPosQty(next);
+    },
+    
+    selectPosPaymentMethod(method) {
+      this.pos.payment_method = method;
+      this.onPaymentMethodChange();
+    },
+    
+    setQuickCash(amount) {
+      this.pos.paid_amount = Number(amount) || 0;
     },
 
     // --- ANTREAN & UPDATE STATUS ---
