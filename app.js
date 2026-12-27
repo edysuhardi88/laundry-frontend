@@ -2995,6 +2995,15 @@ function laundryApp() {
     },
 
     // --- HALAMAN TRACKING PUBLIK ---
+    openTracking() {
+      this.trackError = '';
+      this.trackResult = null;
+      if (!this.trackForm.tenant && this.tenantId) {
+        this.trackForm.tenant = this.tenantId;
+      }
+      this.view === 'track' = true;
+    },
+    
     async fetchPublicTracking() {
       if (!this.trackForm.tenant || !this.trackForm.orderId) {
         this.trackError = 'Masukkan kode outlet dan nomor nota.';
