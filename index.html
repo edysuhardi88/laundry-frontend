@@ -146,22 +146,21 @@
     [x-cloak] { display: none !important; }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-    @media print {
-      body * { visibility: hidden; }
-      #print-area, #print-area * { visibility: visible; }
-      #print-area { position: fixed; left: 0; top: 0; width: 58mm; font-size: 11px; }
-    }
-
-    #print-area {
+  
+    #a5-print-area {
       display: none;
     }
-    
+  
     @page a5_receipt {
       size: A5 portrait;
       margin: 10mm;
     }
-    
+  
     @media print {
+      body * { visibility: hidden; }
+      #print-area, #print-area * { visibility: visible; }
+      #print-area { position: fixed; left: 0; top: 0; width: 58mm; font-size: 11px; }
+  
       body.print-mode-a5 {
         display: block !important;
         width: auto !important;
@@ -172,13 +171,15 @@
         background: #ffffff !important;
         overflow: visible !important;
       }
-    
-      body.print-mode-a5 > :not(#print-area) {
+  
+      body.print-mode-a5 > :not(#a5-print-area) {
         display: none !important;
       }
-    
-      body.print-mode-a5 #print-area {
+  
+      body.print-mode-a5 #a5-print-area {
         display: block !important;
+        visibility: visible !important;
+        position: static !important;
         page: a5_receipt;
         width: 100% !important;
         max-width: 128mm !important;
@@ -191,10 +192,12 @@
         break-inside: avoid !important;
         page-break-inside: avoid !important;
       }
-    
-      body.print-mode-a5 #print-area pre {
+  
+      body.print-mode-a5 #a5-print-area pre {
+        visibility: visible !important;
         margin: 0 !important;
         width: 100% !important;
+        text-align: left !important;
         font-family: 'Courier New', Courier, monospace !important;
         font-size: 9.5pt !important;
         line-height: 1.35 !important;
@@ -204,7 +207,6 @@
         overflow-wrap: anywhere !important;
       }
     }
-    
   </style>
 </head>
 <body class="bg-[#F8FAFC] text-slate-800 antialiased select-none overflow-x-hidden" x-data="laundryApp()" x-init="init()">
@@ -2943,7 +2945,6 @@
       <!-- Pratinjau struk 58mm (tetap <pre> agar RawBT & Print PDF tetap rapi) -->
       <pre id="print-area" class="bg-[#F8FAFC] border border-slate-200 p-2.5 rounded-xl text-[10px] sm:text-[11px] font-mono leading-snug w-fit max-w-full mx-auto overflow-auto max-h-64"
            x-text="receiptModal.text58mm"></pre>
-      <pre id="receipt-content" class="font-mono text-xs whitespace-pre-wrap ..." x-text="..."></pre>
 
       <!-- Ringkasan metode campuran & riwayat VOID: hanya di layar, di luar #print-area -->
       <div x-show="validOrderPayments(receiptModal.order).length > 1"
@@ -3067,28 +3068,25 @@
     }
   </script>
 
-  <div id="print-area"></div>
+  <div id="a5-print-area"></div>
   <script>
     window.printReceiptA5 = function () {
-      const src = document.getElementById('receipt-content');
-      const area = document.getElementById('print-area');
+      const src = document.querySelector('pre#print-area');
+      const area = document.getElementById('a5-print-area');
       if (!src || !area) {
-        alert('Elemen struk belum ditemukan. Pastikan id="receipt-content" sudah terpasang.');
+        alert('Elemen struk atau wadah cetak A5 belum ditemukan.');
         return;
       }
   
-      const rawText =
-        src.tagName === 'TEXTAREA' || src.tagName === 'INPUT'
-          ? src.value
-          : (src.innerText || src.textContent || '');
-      if (!String(rawText || '').trim()) {
+      const rawText = src.textContent || '';
+      if (!rawText.trim()) {
         alert('Isi struk masih kosong.');
         return;
       }
   
       area.innerHTML = '';
       const pre = document.createElement('pre');
-      pre.textContent = String(rawText).replace(/^\n+|\n+$/g, '');
+      pre.textContent = rawText.replace(/^\n+|\n+$/g, '');
       area.appendChild(pre);
   
       const cleanup = function () {
