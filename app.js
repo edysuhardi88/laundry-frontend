@@ -1013,10 +1013,20 @@ function laundryApp() {
         return this.notify('Pilih layanan dan masukkan jumlah/berat yang benar', 'error');
       }
 
+      const isKg = typeof this.isKiloanItem === 'function'
+        ? this.isKiloanItem(srv)
+        : /^(kg|kilo|kilogram|kgs)$/i.test(String(srv.unit || srv.unit_label || '').trim());
+      const rawPcs = parseInt(String(this.pos.pcs ?? '').replace(/[^\d]/g, ''), 10);
+      const pcsVal = isKg && Number.isFinite(rawPcs) && rawPcs > 0 ? rawPcs : 0;
+
       const existing = this.pos.cart.find((c) => c.service_id === srv.service_id);
       if (existing) {
         existing.qty = Number((existing.qty + qty).toFixed(2));
         existing.total = Math.round(existing.qty * existing.price);
+        if (isKg && pcsVal > 0) {
+          const prevPcs = parseInt(String(existing.pcs ?? '').replace(/[^\d]/g, ''), 10) || 0;
+          existing.pcs = prevPcs + pcsVal;
+        }
       } else {
         this.pos.cart.push({
           service_id: srv.service_id,
@@ -1024,14 +1034,16 @@ function laundryApp() {
           unit: srv.unit,
           price: Number(srv.price),
           qty: qty,
-          pcs: '',
+          pcs: pcsVal > 0 ? pcsVal : '',
           total: Math.round(qty * Number(srv.price))
         });
       }
+
       this.pos.qty = 1;
+      this.pos.pcs = '';
       this.syncPosPaidAmount();
     },
-
+    
     removeFromCart(idx) {
       this.pos.cart.splice(idx, 1);
       this.syncPosPaidAmount();
@@ -1219,6 +1231,7 @@ function laundryApp() {
         this.pos.customer_wa = '';
         this.pos.customer_address = '';
         this.pos.cart = [];
+        this.pos.pcs = '';
         this.pos.discount_type = 'FIXED';
         this.pos.discount_input = 0;
         this.pos.promo_code_input = '';
@@ -1230,7 +1243,7 @@ function laundryApp() {
         this.pos.photo_data = '';
         this.posAutoFilledName = ''; this.posAutoFilledWa = '';
       };
-
+      
       const saveOfflineFallback = () => {
         const offlineOrder = attachPcsToOrder(
           this.buildOfflineOrderObject(orderPayload, cartSnapshot, subtotalSnapshot, maxHours)
