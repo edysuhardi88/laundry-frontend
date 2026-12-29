@@ -1876,10 +1876,78 @@ function laundryApp() {
 
     openReceiptModal(order) {
       if (!order) return;
+      const rawText58mm = typeof this.buildReceipt58mm === 'function'
+        ? String(this.buildReceipt58mm(order) || '')
+        : '';
       this.receiptModal = {
         open: true,
         order,
-        text58mm: this.buildReceipt58mm(order)
+        rawText58mm,
+        text58mm: this.buildReceiptText58mm(order, rawText58mm) || rawText58mm
+      };
+    },
+
+    _firstValid(...vals) {
+      for (const v of vals) {
+        if (v === null || v === undefined) continue;
+        const s = String(v).trim();
+        if (s && s !== '-') return s;
+      }
+      return '';
+    },
+
+    _parsePcs(val) {
+      const n = parseInt(String(val ?? '').replace(/[^\d]/g, ''), 10);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    },
+
+    _extractFromText58mm(text) {
+      const rawLines = String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const headerLines = [];
+      let wa = '';
+      let est = '';
+      let created = '';
+      let rack = '';
+      let cashier = '';
+      let pcs = '';
+
+      for (const line of rawLines) {
+        if (/^[-=]{6,}$/.test(line)) {
+          if (headerLines.length > 0) break;
+          continue;
+        }
+        if (/^(Nota|No\.?\s*Nota|Invoice|Order|Tgl\.?|Tanggal|Masuk|Est\.?(?:\s*Selesai)?|Estimasi(?:\s*Selesai)?|Plg|Pelanggan)\s*[:\-]/i.test(line)) {
+          break;
+        }
+        if (/^(?:No\.?\s*)?(?:Telp\s*\/\s*WA|HP\s*\/\s*WA|WA|HP|Telp|Phone)\s*[:\-]/i.test(line)) {
+          wa = line.replace(/^(?:No\.?\s*)?(?:Telp\s*\/\s*WA|HP\s*\/\s*WA|WA|HP|Telp|Phone)\s*[:\-]\s*/i, '').trim();
+        } else {
+          headerLines.push(line);
+        }
+      }
+
+      for (const line of rawLines) {
+        const mEst = line.match(/^(?:Est\.?(?:\s*Selesai)?|Estimasi(?:\s*Selesai)?|Tgl\.?\s*Selesai|Selesai|Target(?:\s*Selesai)?|Deadline)\s*[:\-]\s*(.+)$/i);
+        if (mEst && !est) est = mEst[1].trim();
+        const mTgl = line.match(/^(?:Masuk|Tgl\.?(?:\s*Masuk)?|Tanggal(?:\s*Masuk)?)\s*[:\-]\s*(.+)$/i);
+        if (mTgl && !created) created = mTgl[1].trim();
+        const mRak = line.match(/^Rak\s*[:\-]\s*(.+)$/i);
+        if (mRak && !rack) rack = mRak[1].trim();
+        const mKasir = line.match(/^Kasir\s*[:\-]\s*(.+)$/i);
+        if (mKasir && !cashier) cashier = mKasir[1].trim();
+        const mPcs = line.match(/^(?:Jumlah(?:\s*Pcs)?|Jml\.?\s*(?:Pcs|Potong)?|Total\s*Pcs|Pcs)\s*[:\-]\s*(\d+)/i);
+        if (mPcs && !pcs) pcs = mPcs[1];
+      }
+
+      return {
+        outletName: headerLines[0] || '',
+        addressLines: headerLines.slice(1),
+        outletWa: wa,
+        est,
+        created,
+        rack,
+        cashier,
+        pcs
       };
     },
 
@@ -1894,6 +1962,7 @@ function laundryApp() {
     _fmtDateShort(val) {
       if (!val) return '-';
       const str = String(val).trim();
+      if (!str || str === '-') return '-';
       if (/^\d{1,2}\s+[A-Za-z]{3}\s+\d{4}/.test(str)) return str;
       const normalized = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(str)
         ? str.replace(' ', 'T')
@@ -1906,22 +1975,38 @@ function laundryApp() {
     },
 
     _wrap32(str, width = 32) {
-      const words = String(str ?? '').split(/\s+/).filter(Boolean);
+      const paragraphs = String(str ?? '').split(/\r?\n/);
       const out = [];
-      let line = '';
-      words.forEach((w) => {
-        if (!line) line = w;
-        else if ((line + ' ' + w).length <= width) line += ' ' + w;
-        else { out.push(line); line = w; }
+      paragraphs.forEach((p) => {
+        const words = p.split(/\s+/).filter(Boolean);
+        if (!words.length) return;
+        let line = '';
+        words.forEach((w) => {
+          if (w.length > width) {
+            if (line) { out.push(line); line = ''; }
+            for (let i = 0; i < w.length; i += width) out.push(w.slice(i, i + width));
+          } else if (!line) {
+            line = w;
+          } else if ((line + ' ' + w).length <= width) {
+            line += ' ' + w;
+          } else {
+            out.push(line);
+            line = w;
+          }
+        });
+        if (line) out.push(line);
       });
-      if (line) out.push(line);
       return out.length ? out : [''];
     },
 
     _center32(str, width = 32) {
-      const s = String(str ?? '').slice(0, width);
+      const s = String(str ?? '').trim();
       const pad = Math.max(0, Math.floor((width - s.length) / 2));
       return ' '.repeat(pad) + s;
+    },
+
+    _centerLines32(str, width = 32) {
+      return this._wrap32(str, width).map((l) => this._center32(l, width));
     },
 
     _rowLR(left, right, width = 32) {
@@ -1961,7 +2046,7 @@ function laundryApp() {
             return { name: String(it), qty: '', unit: '', price: 0, subtotal: 0, pcs: '', qtyText: '' };
           }
           const rawName = String(it.service_name || it.name || it.item_name || it.title || 'Layanan Laundry').trim();
-          const pcsMatch = rawName.match(/\s*\((\d+)\s*pcs\)\s*$/i);
+          const pcsMatch = rawName.match(/\s*\((\d+)\s*(?:pcs|pc|potong|ptg)\)\s*$/i);
           const cleanName = pcsMatch ? rawName.replace(pcsMatch[0], '').trim() : rawName;
 
           const rawQty = it.qty ?? it.quantity ?? it.weight ?? '';
@@ -1976,7 +2061,18 @@ function laundryApp() {
             : (it.total !== undefined && it.total !== null && it.total !== ''
                 ? toNum(it.total)
                 : qtyNum * price);
-          const pcs = it.pcs ?? it.pieces ?? it.piece_count ?? (pcsMatch ? pcsMatch[1] : '');
+          const pcs = this._firstValid(
+            it.pcs,
+            it.pieces,
+            it.piece_count,
+            it.qty_pcs,
+            it.jumlah_pcs,
+            it.total_pcs,
+            it.pcs_count,
+            it.jumlah_potong,
+            it.potong,
+            pcsMatch ? pcsMatch[1] : ''
+          );
 
           return {
             name: cleanName,
@@ -1984,10 +2080,245 @@ function laundryApp() {
             unit,
             price,
             subtotal,
-            pcs: String(pcs ?? '').trim(),
+            pcs,
             qtyText: ''
           };
         });
+    },
+
+    _buildReceiptData(order, fallbackText = '') {
+      if (!order) return null;
+
+      const parsed = this._extractFromText58mm(fallbackText);
+      let tagData = null;
+      if (typeof window.buildOrderTagData === 'function') {
+        try { tagData = window.buildOrderTagData(order, fallbackText, 1, ''); } catch (_) { tagData = null; }
+      }
+
+      const sepDash = '--------------------------------';
+      const outletName = this._firstValid(
+        order.outlet_name,
+        order.store_name,
+        this.outlet?.name,
+        this.settings?.outlet_name,
+        this.user?.outlet_name,
+        tagData?.outletName,
+        parsed.outletName,
+        'OUTLET LAUNDRY'
+      ).toUpperCase();
+
+      const addrRaw = this._firstValid(
+        order.outlet_address,
+        order.store_address,
+        this.outlet?.address,
+        this.settings?.outlet_address,
+        this.settings?.address,
+        this.user?.outlet_address
+      );
+      const outletAddrLines = addrRaw
+        ? addrRaw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+        : parsed.addressLines;
+
+      const outletWa = this._firstValid(
+        order.outlet_phone,
+        order.outlet_wa,
+        order.store_phone,
+        this.outlet?.phone,
+        this.outlet?.wa,
+        this.settings?.outlet_phone,
+        this.settings?.outlet_wa,
+        this.settings?.wa,
+        this.user?.outlet_phone,
+        this.user?.outlet_wa,
+        parsed.outletWa
+      );
+
+      const orderId = this._firstValid(tagData?.orderId, order.order_id, order.invoice_no, order.id, '-');
+      const createdLabel = this._fmtDateShort(
+        this._firstValid(order.created_at, tagData?.createdLabel, parsed.created)
+      );
+      const estLabel = this._fmtDateShort(
+        this._firstValid(
+          tagData?.estLabel,
+          order.estimated_done,
+          order.estimated_at,
+          order.est_done,
+          order.estimated_date,
+          order.est_date,
+          order.est,
+          order.estimasi,
+          order.estimasi_selesai,
+          order.due_date,
+          order.deadline,
+          order.finish_at,
+          order.target_done,
+          order.estimated_finish,
+          parsed.est
+        )
+      );
+      const customerName = this._firstValid(order.customer_name, tagData?.customerName, '-');
+      const rackNumber = this._firstValid(order.rack_number, order.rack, tagData?.rackNumber, parsed.rack);
+      const cashierName = this._firstValid(
+        order.cashier_name,
+        order.staff_name,
+        this.user?.name,
+        this.user?.full_name,
+        this.user?.username,
+        parsed.cashier,
+        '-'
+      );
+
+      const items = this._normalizeOrderItems(order);
+      const isPcsUnit = (u) => /^(pcs|pc|potong|ptg|lembar|lbr|helai|pasang|buah|bh)$/i.test(String(u || '').trim());
+      const itemsPcs = items.reduce((sum, it) => {
+        const own = this._parsePcs(it.pcs);
+        if (own > 0) return sum + own;
+        if (isPcsUnit(it.unit)) return sum + this._parsePcs(it.qty);
+        return sum;
+      }, 0);
+      const orderPcs = this._parsePcs(
+        this._firstValid(
+          order.total_pcs,
+          order.pcs,
+          order.jumlah_pcs,
+          order.qty_pcs,
+          order.piece_count,
+          order.pcs_count,
+          order.total_pieces,
+          parsed.pcs
+        )
+      );
+      const totalPcs = itemsPcs > 0 ? itemsPcs : orderPcs;
+
+      const calcSubtotal = items.reduce((s, it) => s + (Number(it.subtotal) || 0), 0);
+      const subtotal = order.subtotal !== undefined && order.subtotal !== null && order.subtotal !== ''
+        ? (Number(order.subtotal) || 0)
+        : calcSubtotal;
+      const discount = Number(order.discount ?? order.discount_amount ?? 0) || 0;
+      const total = order.total !== undefined && order.total !== null && order.total !== ''
+        ? (Number(order.total) || 0)
+        : (order.grand_total !== undefined && order.grand_total !== null && order.grand_total !== ''
+            ? (Number(order.grand_total) || 0)
+            : Math.max(0, subtotal - discount));
+
+      const rawPayments = Array.isArray(order.payments)
+        ? order.payments
+        : (Array.isArray(order.payment_history) ? order.payment_history : []);
+
+      const paidFromList = rawPayments.reduce((s, p) => s + (Number(p.amount ?? p.nominal ?? 0) || 0), 0);
+      const hasPaidField = (order.paid_amount !== undefined && order.paid_amount !== null && order.paid_amount !== '')
+        || (order.dp_amount !== undefined && order.dp_amount !== null && order.dp_amount !== '');
+      const paidAmount = hasPaidField
+        ? (Number(order.paid_amount ?? order.dp_amount) || 0)
+        : (rawPayments.length ? paidFromList : 0);
+
+      const hasRemainingField = order.remaining_amount !== undefined && order.remaining_amount !== null && order.remaining_amount !== '';
+      const remaining = hasRemainingField
+        ? Math.max(0, Number(order.remaining_amount) || 0)
+        : Math.max(0, total - paidAmount);
+
+      const statusStr = String(order.payment_status || order.status_bayar || '').trim().toUpperCase();
+      const explicitlyUnpaid = /belum|unpaid|\bdp\b|partial|cicil|hutang|piutang/i.test(statusStr);
+      const explicitlyPaid = !explicitlyUnpaid && /^(lunas|paid|settled|selesai bayar)$/i.test(statusStr);
+      const isPaid = !explicitlyUnpaid && (explicitlyPaid || (total > 0 && remaining <= 0) || (total === 0 && paidAmount >= 0));
+
+      const mainMethod = String(
+        order.payment_method || rawPayments[rawPayments.length - 1]?.method || 'TUNAI'
+      ).toUpperCase();
+
+      const beforeQr = [];
+      // Kop nota tanpa pemotongan karakter
+      this._centerLines32(outletName).forEach((l) => beforeQr.push(l));
+      outletAddrLines.forEach((addrLine) => {
+        this._centerLines32(addrLine).forEach((l) => beforeQr.push(l));
+      });
+      if (outletWa) this._centerLines32(`WA: ${outletWa}`).forEach((l) => beforeQr.push(l));
+      beforeQr.push(sepDash);
+
+      // Info transaksi + Pcs
+      this._kvLines('Nota', orderId).forEach((l) => beforeQr.push(l));
+      this._kvLines('Masuk', createdLabel).forEach((l) => beforeQr.push(l));
+      this._kvLines('Est', estLabel).forEach((l) => beforeQr.push(l));
+      this._kvLines('Plg', customerName).forEach((l) => beforeQr.push(l));
+      if (rackNumber) this._kvLines('Rak', rackNumber).forEach((l) => beforeQr.push(l));
+      this._kvLines('Pcs', totalPcs > 0 ? `${totalPcs} pcs` : '-').forEach((l) => beforeQr.push(l));
+      this._kvLines('Kasir', cashierName).forEach((l) => beforeQr.push(l));
+      beforeQr.push(sepDash);
+
+      // Daftar layanan
+      if (items.length) {
+        items.forEach((it) => {
+          const pcsVal = this._parsePcs(it.pcs);
+          const pcsSuffix = pcsVal > 0 && !isPcsUnit(it.unit) ? ` (${pcsVal} pcs)` : '';
+          this._wrap32(`${it.name}${pcsSuffix}`).forEach((l) => beforeQr.push(l));
+          const leftCalc = it.qty
+            ? `${it.qty}${it.unit ? ' ' + it.unit : ''} x ${this._fmtNum(it.price)}`
+            : this._fmtNum(it.price);
+          beforeQr.push(this._rowLR(leftCalc, this._fmtRp(it.subtotal)));
+        });
+      } else {
+        beforeQr.push('- Rincian item belum tercatat');
+      }
+      beforeQr.push(sepDash);
+
+      // Subtotal & Total
+      beforeQr.push(this._rowLR('Subtotal', this._fmtRp(subtotal)));
+      if (discount > 0) beforeQr.push(this._rowLR('Diskon', '-' + this._fmtRp(discount)));
+      beforeQr.push(this._rowLR('TOTAL', this._fmtRp(total)));
+      beforeQr.push(sepDash);
+
+      // Pembayaran: LUNAS ringkas vs DP / riwayat bayar
+      if (isPaid && rawPayments.length <= 1) {
+        beforeQr.push(this._rowLR('Metode', mainMethod));
+        beforeQr.push(this._rowLR('Dibayar', this._fmtRp(paidAmount || total)));
+        beforeQr.push(this._rowLR('Status', 'LUNAS'));
+      } else {
+        beforeQr.push('Riwayat Bayar:');
+        const list = rawPayments.length
+          ? rawPayments
+          : [{ created_at: order.created_at, method: mainMethod, amount: paidAmount, label: 'DP Awal' }];
+
+        list.forEach((p, idx) => {
+          const pDate = this._fmtDateShort(p.created_at || p.paid_at || order.created_at);
+          const pMethod = String(p.method || mainMethod).toUpperCase();
+          const pLabel = String(p.label || (idx === 0 ? 'DP Awal' : `Bayar #${idx + 1}`));
+          const pAmount = Number(p.amount ?? p.nominal ?? 0) || 0;
+          this._wrap32(`${pDate} (${pMethod})`).forEach((l) => beforeQr.push(l));
+          beforeQr.push(this._rowLR(`  ${pLabel}`, this._fmtRp(pAmount)));
+        });
+
+        beforeQr.push(sepDash);
+        beforeQr.push(this._rowLR('Total Dibayar', this._fmtRp(paidAmount)));
+        if (remaining > 0) beforeQr.push(this._rowLR('Sisa Tagihan', this._fmtRp(remaining)));
+        beforeQr.push(this._rowLR('Status', isPaid ? 'LUNAS' : 'BELUM LUNAS'));
+      }
+      beforeQr.push(sepDash);
+      this._centerLines32('Scan QR untuk cek status:').forEach((l) => beforeQr.push(l));
+
+      const afterQr = [];
+      this._centerLines32(orderId).forEach((l) => afterQr.push(l));
+      afterQr.push('');
+      this._centerLines32('Wajib bawa nota saat ambil.').forEach((l) => afterQr.push(l));
+      this._centerLines32('Komplain maks. 1x24 jam.').forEach((l) => afterQr.push(l));
+      this._centerLines32('Terima kasih telah mencuci di').forEach((l) => afterQr.push(l));
+      this._centerLines32('tempat kami!').forEach((l) => afterQr.push(l));
+
+      return {
+        beforeQr,
+        afterQr,
+        trackUrl: `https://app.loundra.web.id/?track=${encodeURIComponent(orderId)}`,
+        orderId
+      };
+    },
+
+    buildReceiptText58mm(order, fallbackText = '') {
+      const built = this._buildReceiptData(order, fallbackText);
+      if (!built) return String(fallbackText || '');
+      return [
+        ...built.beforeQr,
+        this._center32('[ QR CODE ]'),
+        ...built.afterQr
+      ].join('\n');
     },
 
     _makeEscPosBuilder() {
@@ -2006,12 +2337,12 @@ function laundryApp() {
           const pL = len & 0xFF;
           const pH = (len >> 8) & 0xFF;
           this.align(1);
-          this.bytes([0x1D, 0x28, 0x6B, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00]); // Model 2
-          this.bytes([0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x43, size]);       // Ukuran modul
-          this.bytes([0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x45, 0x31]);       // Error level M
-          this.bytes([0x1D, 0x28, 0x6B, pL, pH, 0x31, 0x50, 0x30]);           // Simpan data
+          this.bytes([0x1D, 0x28, 0x6B, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00]);
+          this.bytes([0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x43, size]);
+          this.bytes([0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x45, 0x31]);
+          this.bytes([0x1D, 0x28, 0x6B, pL, pH, 0x31, 0x50, 0x30]);
           chunks.push(payload);
-          this.bytes([0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x51, 0x30]);       // Cetak QR
+          this.bytes([0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x51, 0x30]);
           this.bytes([0x0A]);
           this.align(0);
           return this;
@@ -2045,152 +2376,26 @@ function laundryApp() {
 
       try {
         const order = this.receiptModal?.order || null;
-        const fallbackText = String(this.receiptModal?.text58mm || '');
+        const fallbackText = String(this.receiptModal?.rawText58mm || this.receiptModal?.text58mm || '');
 
         if (!order && !fallbackText) {
           return this.notify('Data struk belum tersedia.', 'error');
         }
 
-        // Tetap gunakan text58mm bila objek order tidak tersedia
+        const b = this._makeEscPosBuilder().init().line('');
         if (!order) {
-          const b = this._makeEscPosBuilder().init().text(fallbackText);
+          b.text(fallbackText).line('').line('').line('');
           return this._sendBase64ToRawBT(b.toBase64(), 'Mengirim struk ke aplikasi RawBT...');
         }
 
-        const sepDash = '--------------------------------';
-        const outletName = String(order.outlet_name || this.user?.outlet_name || 'OUTLET LAUNDRY').toUpperCase();
-        const outletAddr = String(order.outlet_address || this.user?.outlet_address || '').trim();
-        const outletWa = String(
-          order.outlet_phone || order.outlet_wa || this.user?.outlet_phone || this.user?.wa || this.user?.phone || ''
-        ).trim();
-
-        const orderId = String(order.order_id || order.invoice_no || order.id || '-');
-        const createdLabel = this._fmtDateShort(order.created_at);
-        const estLabel = this._fmtDateShort(order.estimated_done || order.estimated_at || order.est_done);
-        const customerName = String(order.customer_name || '-');
-        const rackNumber = String(order.rack_number || order.rack || '').trim();
-        const cashierName = String(
-          order.cashier_name || order.staff_name || this.user?.name || this.user?.full_name || this.user?.username || '-'
-        );
-
-        const items = this._normalizeOrderItems(order);
-        const calcSubtotal = items.reduce((s, it) => s + (Number(it.subtotal) || 0), 0);
-        const subtotal = order.subtotal !== undefined && order.subtotal !== null && order.subtotal !== ''
-          ? (Number(order.subtotal) || 0)
-          : calcSubtotal;
-        const discount = Number(order.discount ?? order.discount_amount ?? 0) || 0;
-        const total = order.total !== undefined && order.total !== null && order.total !== ''
-          ? (Number(order.total) || 0)
-          : (order.grand_total !== undefined && order.grand_total !== null && order.grand_total !== ''
-              ? (Number(order.grand_total) || 0)
-              : Math.max(0, subtotal - discount));
-
-        const rawPayments = Array.isArray(order.payments)
-          ? order.payments
-          : (Array.isArray(order.payment_history) ? order.payment_history : []);
-
-        const paidFromList = rawPayments.reduce((s, p) => s + (Number(p.amount ?? p.nominal ?? 0) || 0), 0);
-        const hasPaidField = (order.paid_amount !== undefined && order.paid_amount !== null && order.paid_amount !== '')
-          || (order.dp_amount !== undefined && order.dp_amount !== null && order.dp_amount !== '');
-        const paidAmount = hasPaidField
-          ? (Number(order.paid_amount ?? order.dp_amount) || 0)
-          : (rawPayments.length ? paidFromList : 0);
-
-        const hasRemainingField = order.remaining_amount !== undefined && order.remaining_amount !== null && order.remaining_amount !== '';
-        const remaining = hasRemainingField
-          ? Math.max(0, Number(order.remaining_amount) || 0)
-          : Math.max(0, total - paidAmount);
-
-        const statusStr = String(order.payment_status || order.status_bayar || '').trim().toUpperCase();
-        const explicitlyUnpaid = /belum|unpaid|\bdp\b|partial|cicil|hutang|piutang/i.test(statusStr);
-        const explicitlyPaid = !explicitlyUnpaid && /^(lunas|paid|settled|selesai bayar)$/i.test(statusStr);
-        const isPaid = !explicitlyUnpaid && (explicitlyPaid || (total > 0 && remaining <= 0) || (total === 0 && paidAmount >= 0));
-
-        const mainMethod = String(
-          order.payment_method || rawPayments[rawPayments.length - 1]?.method || 'TUNAI'
-        ).toUpperCase();
-
-        const trackUrl = `https://app.loundra.web.id/?track=${encodeURIComponent(orderId)}`;
-        const b = this._makeEscPosBuilder().init();
-
-        // Header lengkap (dipakai untuk struk LUNAS maupun DP)
-        b.line(this._center32(outletName));
-        if (outletAddr) this._wrap32(outletAddr).forEach((l) => b.line(this._center32(l)));
-        if (outletWa) b.line(this._center32(`WA: ${outletWa}`));
-        b.line(sepDash);
-
-        // Info nota
-        this._kvLines('Nota', orderId).forEach((l) => b.line(l));
-        this._kvLines('Masuk', createdLabel).forEach((l) => b.line(l));
-        this._kvLines('Est', estLabel).forEach((l) => b.line(l));
-        this._kvLines('Plg', customerName).forEach((l) => b.line(l));
-        if (rackNumber) this._kvLines('Rak', rackNumber).forEach((l) => b.line(l));
-        this._kvLines('Kasir', cashierName).forEach((l) => b.line(l));
-        b.line(sepDash);
-
-        // Daftar layanan
-        if (items.length) {
-          items.forEach((it) => {
-            const pcsSuffix = it.pcs ? ` (${/pcs/i.test(it.pcs) ? it.pcs : `${it.pcs} pcs`})` : '';
-            this._wrap32(`${it.name}${pcsSuffix}`).forEach((l) => b.line(l));
-            const leftCalc = it.qty
-              ? `${it.qty}${it.unit ? ' ' + it.unit : ''} x ${this._fmtNum(it.price)}`
-              : this._fmtNum(it.price);
-            b.line(this._rowLR(leftCalc, this._fmtRp(it.subtotal)));
-          });
-        } else {
-          b.line('- Rincian item belum tercatat');
-        }
-        b.line(sepDash);
-
-        // Subtotal & Total
-        b.line(this._rowLR('Subtotal', this._fmtRp(subtotal)));
-        if (discount > 0) b.line(this._rowLR('Diskon', '-' + this._fmtRp(discount)));
-        b.line(this._rowLR('TOTAL', this._fmtRp(total)));
-        b.line(sepDash);
-
-        // Blok pembayaran: LUNAS ringkas vs DP / riwayat cicilan
-        if (isPaid && rawPayments.length <= 1) {
-          b.line(this._rowLR('Metode', mainMethod));
-          b.line(this._rowLR('Dibayar', this._fmtRp(paidAmount || total)));
-          b.line(this._rowLR('Status', 'LUNAS'));
-        } else {
-          b.line('Riwayat Bayar:');
-          const list = rawPayments.length
-            ? rawPayments
-            : [{ created_at: order.created_at, method: mainMethod, amount: paidAmount, label: 'DP Awal' }];
-
-          list.forEach((p, idx) => {
-            const pDate = this._fmtDateShort(p.created_at || p.paid_at || order.created_at);
-            const pMethod = String(p.method || mainMethod).toUpperCase();
-            const pLabel = String(p.label || (idx === 0 ? 'DP Awal' : `Bayar #${idx + 1}`));
-            const pAmount = Number(p.amount ?? p.nominal ?? 0) || 0;
-            this._wrap32(`${pDate} (${pMethod})`).forEach((l) => b.line(l));
-            b.line(this._rowLR(`  ${pLabel}`, this._fmtRp(pAmount)));
-          });
-
-          b.line(sepDash);
-          b.line(this._rowLR('Total Dibayar', this._fmtRp(paidAmount)));
-          if (remaining > 0) b.line(this._rowLR('Sisa Tagihan', this._fmtRp(remaining)));
-          b.line(this._rowLR('Status', isPaid ? 'LUNAS' : 'BELUM LUNAS'));
-        }
-        b.line(sepDash);
-
-        // QR Code cek status
-        b.line(this._center32('Scan QR untuk cek status:'));
-        if (useNativeQr) b.qr(trackUrl, 5);
+        const built = this._buildReceiptData(order, fallbackText);
+        built.beforeQr.forEach((l) => b.line(l));
+        if (useNativeQr) b.qr(built.trackUrl, 5);
         else b.line(this._center32('[ QR CODE ]'));
-        b.line(this._center32(orderId));
-        b.line('');
-
-        // Footer
-        b.line(this._center32('Wajib bawa nota saat ambil.'));
-        b.line(this._center32('Komplain maks. 1x24 jam.'));
-        b.line(this._center32('Terima kasih telah mencuci di'));
-        b.line(this._center32('tempat kami!'));
+        built.afterQr.forEach((l) => b.line(l));
         b.line('').line('').line('');
 
-        this._sendBase64ToRawBT(b.toBase64(), 'Mengirim struk v2 ke aplikasi RawBT...');
+        this._sendBase64ToRawBT(b.toBase64(), 'Mengirim struk ke aplikasi RawBT...');
       } catch (err) {
         this.notify('Gagal mencetak struk: ' + (err?.message || err), 'error');
       }
@@ -2204,43 +2409,96 @@ function laundryApp() {
 
       try {
         const order = this.receiptModal?.order || null;
-        const text58mm = String(this.receiptModal?.text58mm || '');
+        const text58mm = String(this.receiptModal?.rawText58mm || this.receiptModal?.text58mm || '');
+        const parsed = this._extractFromText58mm(text58mm);
         const totalBags = Math.max(1, Math.min(20, parseInt(bagCount, 10) || 1));
         const inputNote = String(customNote || '').trim();
 
-        const data = typeof window.buildOrderTagData === 'function'
-          ? window.buildOrderTagData(order, text58mm, totalBags, inputNote)
-          : null;
+        let data = null;
+        if (typeof window.buildOrderTagData === 'function') {
+          try { data = window.buildOrderTagData(order, text58mm, totalBags, inputNote); } catch (_) { data = null; }
+        }
 
         const fallbackItems = this._normalizeOrderItems(order);
         const items = Array.isArray(data?.items) && data.items.length
           ? data.items
               .filter((it) => it !== null && it !== undefined)
-              .map((it) => {
+              .map((it, idx) => {
                 if (typeof it !== 'object') {
-                  return { name: String(it), qty: '', unit: '', pcs: '', qtyText: '' };
+                  return { name: String(it), qty: '', unit: '', pcs: fallbackItems[idx]?.pcs || '', qtyText: '' };
                 }
                 const rawName = String(it.name || it.service_name || 'Layanan Laundry').trim();
-                const pcsMatch = rawName.match(/\s*\((\d+)\s*pcs\)\s*$/i);
+                const pcsMatch = rawName.match(/\s*\((\d+)\s*(?:pcs|pc|potong|ptg)\)\s*$/i);
                 const cleanName = pcsMatch ? rawName.replace(pcsMatch[0], '').trim() : rawName;
-                const pcs = it.pcs ?? it.pieces ?? it.piece_count ?? (pcsMatch ? pcsMatch[1] : '');
+                const pcs = this._firstValid(
+                  it.pcs,
+                  it.pieces,
+                  it.piece_count,
+                  it.qty_pcs,
+                  it.jumlah_pcs,
+                  pcsMatch ? pcsMatch[1] : '',
+                  fallbackItems[idx]?.pcs
+                );
                 const qtyText = it.qtyText && String(it.qtyText).trim() !== '-' ? String(it.qtyText).trim() : '';
                 return {
                   name: cleanName,
                   qty: it.qty ?? it.quantity ?? it.weight ?? '',
                   unit: String(it.unit || it.unit_label || '').trim(),
-                  pcs: String(pcs ?? '').trim(),
+                  pcs,
                   qtyText
                 };
               })
           : fallbackItems;
 
-        const outletName = String(data?.outletName || order?.outlet_name || this.user?.outlet_name || 'OUTLET LAUNDRY').toUpperCase();
-        const orderId = String(data?.orderId || order?.order_id || order?.invoice_no || order?.id || '-');
-        const customerName = String(data?.customerName || order?.customer_name || '-');
-        const estLabel = this._fmtDateShort(data?.estLabel || order?.estimated_done || order?.estimated_at || order?.est_done);
-        const createdLabel = this._fmtDateShort(data?.createdLabel || order?.created_at);
-        const rackNumber = String(data?.rackNumber || order?.rack_number || order?.rack || '').trim();
+        const hasItemPcs = items.some((it) => this._parsePcs(it.pcs) > 0);
+        const totalPcs = this._parsePcs(
+          this._firstValid(
+            order?.total_pcs,
+            order?.pcs,
+            order?.jumlah_pcs,
+            order?.qty_pcs,
+            order?.piece_count,
+            order?.pcs_count,
+            order?.total_pieces,
+            parsed.pcs
+          )
+        );
+
+        const outletName = this._firstValid(
+          data?.outletName,
+          order?.outlet_name,
+          order?.store_name,
+          this.outlet?.name,
+          this.settings?.outlet_name,
+          this.user?.outlet_name,
+          parsed.outletName,
+          'OUTLET LAUNDRY'
+        ).toUpperCase();
+        const orderId = this._firstValid(data?.orderId, order?.order_id, order?.invoice_no, order?.id, '-');
+        const customerName = this._firstValid(data?.customerName, order?.customer_name, '-');
+        const estLabel = this._fmtDateShort(
+          this._firstValid(
+            data?.estLabel,
+            order?.estimated_done,
+            order?.estimated_at,
+            order?.est_done,
+            order?.estimated_date,
+            order?.est_date,
+            order?.est,
+            order?.estimasi,
+            order?.estimasi_selesai,
+            order?.due_date,
+            order?.deadline,
+            order?.finish_at,
+            order?.target_done,
+            order?.estimated_finish,
+            parsed.est
+          )
+        );
+        const createdLabel = this._fmtDateShort(
+          this._firstValid(data?.createdLabel, order?.created_at, parsed.created)
+        );
+        const rackNumber = this._firstValid(data?.rackNumber, order?.rack_number, order?.rack, parsed.rack);
         const isExpress = data
           ? Boolean(data.isExpress)
           : Boolean(order?.is_express || /express|kilat/i.test(String(order?.service_speed || order?.priority || '')));
@@ -2252,17 +2510,16 @@ function laundryApp() {
 
         const sepEq = '================================';
         const sepDash = '--------------------------------';
-        const b = this._makeEscPosBuilder().init();
+        const b = this._makeEscPosBuilder().init().line('');
 
         for (let i = 1; i <= totalBags; i++) {
           if (i > 1) b.line(sepEq).line('');
 
-          b.line(this._center32(outletName));
-          b.line(this._center32(`NOTA TAG (${i}/${totalBags})`));
-          b.line(this._center32(isExpress ? '*** KILAT / EXPRESS ***' : '[ REGULER ]'));
+          this._centerLines32(outletName).forEach((l) => b.line(l));
+          this._centerLines32(`NOTA TAG (${i}/${totalBags})`).forEach((l) => b.line(l));
+          this._centerLines32(isExpress ? '*** KILAT / EXPRESS ***' : '[ REGULER ]').forEach((l) => b.line(l));
           b.line(sepEq);
 
-          // Urutan Est di atas Masuk sesuai format Nota Tag
           this._kvLines('Nota', orderId).forEach((l) => b.line(l));
           this._kvLines('Est', estLabel).forEach((l) => b.line(l));
           this._kvLines('Masuk', createdLabel).forEach((l) => b.line(l));
@@ -2279,10 +2536,10 @@ function laundryApp() {
                     ? `${String(it.qty).replace(',', '.')}${it.unit ? ' ' + it.unit : ''} `
                     : '');
               this._wrap32(`${qtyLabel}${it.name}`).forEach((l) => b.line(l));
-              if (it.pcs) {
-                b.line(`Jumlah : ${/pcs/i.test(it.pcs) ? it.pcs : `${it.pcs} pcs`}`);
-              }
+              const pcsNum = this._parsePcs(it.pcs);
+              if (pcsNum > 0) b.line(`Jumlah : ${pcsNum} pcs`);
             });
+            if (!hasItemPcs && totalPcs > 0) b.line(`Jumlah : ${totalPcs} pcs`);
           } else {
             b.line('- Rincian item belum tercatat');
           }
@@ -2295,15 +2552,14 @@ function laundryApp() {
           b.line('[ ] Cuci [ ] Kering [ ] Setrika');
           b.line(sepEq);
 
-          // QR update status produksi
-          b.line(this._center32('Scan update status:'));
+          this._centerLines32('Scan update status:').forEach((l) => b.line(l));
           const tagPayload = `TAG:${orderId}`;
           if (useNativeQr) b.qr(tagPayload, 6);
           else b.line(this._center32('[ QR CODE ]'));
-          b.line(this._center32(tagPayload));
+          this._centerLines32(tagPayload).forEach((l) => b.line(l));
 
           b.line(sepDash);
-          b.line(this._center32('Jepit di kantong luar'));
+          this._centerLines32('Jepit di kantong luar').forEach((l) => b.line(l));
           b.line('').line('').line('');
         }
 
