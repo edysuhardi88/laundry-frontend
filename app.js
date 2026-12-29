@@ -213,7 +213,12 @@ function laundryApp() {
       new_password: ''
     },
 
+    keyboardOpen: false,
+    _baseViewportHeight: 0,
+    _keyboardWasShrunk: false,
+
     async init() {
+      this.initKeyboardWatcher();
       const params = new URLSearchParams(window.location.search);
       // Pintasan keyboard rahasia (Ctrl + Shift + L) di halaman login
       window.addEventListener('keydown', (e) => {
@@ -273,6 +278,56 @@ function laundryApp() {
         }
       }
       this.initInstallPrompt();
+    },
+
+    initKeyboardWatcher() {
+      const isTextInput = (el) => {
+        if (!el || !el.tagName) return false;
+        const tag = el.tagName.toLowerCase();
+        if (tag === 'textarea') return true;
+        if (tag !== 'input') return false;
+        const type = (el.getAttribute('type') || 'text').toLowerCase();
+        return !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'range', 'color', 'hidden', 'image'].includes(type);
+      };
+
+      const getHeight = () => (window.visualViewport ? window.visualViewport.height : window.innerHeight);
+
+      const update = () => {
+        if (window.innerWidth >= 1024) {
+          this.keyboardOpen = false;
+          this._keyboardWasShrunk = false;
+          return;
+        }
+        const focused = isTextInput(document.activeElement);
+        const currentH = getHeight();
+        if (!focused && currentH > this._baseViewportHeight) {
+          this._baseViewportHeight = currentH;
+        }
+        const shrunk = this._baseViewportHeight > 0 && (this._baseViewportHeight - currentH) > 120;
+
+        if (shrunk) {
+          this._keyboardWasShrunk = true;
+          this.keyboardOpen = true;
+        } else if (this._keyboardWasShrunk) {
+          this._keyboardWasShrunk = false;
+          this.keyboardOpen = false;
+        } else {
+          this.keyboardOpen = focused;
+        }
+      };
+
+      this._baseViewportHeight = getHeight();
+      window.addEventListener('orientationchange', () => {
+        setTimeout(() => {
+          this._baseViewportHeight = getHeight();
+          this._keyboardWasShrunk = false;
+          update();
+        }, 300);
+      });
+      if (window.visualViewport) window.visualViewport.addEventListener('resize', update);
+      window.addEventListener('resize', update);
+      document.addEventListener('focusin', () => setTimeout(update, 50));
+      document.addEventListener('focusout', () => setTimeout(update, 150));
     },
 
     notify(msg, type = 'success') {
