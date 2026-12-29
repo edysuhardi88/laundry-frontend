@@ -2020,17 +2020,6 @@
                   </div>
                 </template>
 
-                  <button type="button" @click="stepPosQty(-1)"
-                          class="w-10 h-10 shrink-0 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 active:scale-95 text-slate-700 text-lg font-medium flex items-center justify-center transition">
-                    −
-                  </button>
-
-                  <button type="button" @click="stepPosQty(1)"
-                          class="w-10 h-10 shrink-0 rounded-xl bg-[#6D28D9] hover:bg-[#5B21B6] active:scale-95 text-white text-lg font-medium flex items-center justify-center shadow-sm transition">
-                    +
-                  </button>
-                </div>
-
                 <!-- Ringkasan Multi-Item Keranjang -->
                 <div x-show="pos.cart.length > 0" class="divide-y divide-slate-100 border-t border-slate-100 pt-1.5">
                   <template x-for="(item, idx) in pos.cart" :key="item.service_id">
