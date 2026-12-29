@@ -1024,6 +1024,7 @@ function laundryApp() {
           unit: srv.unit,
           price: Number(srv.price),
           qty: qty,
+          pcs: '',
           total: Math.round(qty * Number(srv.price))
         });
       }
@@ -1130,11 +1131,25 @@ function laundryApp() {
       const finalMethod = finalPaid === 0 ? 'BELUM_BAYAR' : this.pos.payment_method;
       const validPromoCode = (this.pos.applied_promo && this.posDiscountAmount > 0) ? this.pos.applied_promo.code : '';
 
+      // 1. Pastikan unit terbaca & olah jumlah pcs untuk item kiloan
+      const enrichedCart = this.pos.cart.map((c) => {
+        const srv = this.services.find((s) => s.service_id === c.service_id);
+        return {
+          ...c,
+          unit: c.unit || c.unit_label || srv?.unit || srv?.unit_label || ''
+        };
+      });
+      const itemsPayload = this._attachPcsToItems(enrichedCart);
+
       const orderPayload = {
         customer_name: this.pos.customer_name,
         customer_wa: this.pos.customer_wa,
         customer_address: this.pos.customer_address,
-        items: this.pos.cart.map((c) => ({ service_id: c.service_id, qty: c.qty })),
+        items: itemsPayload.map((c) => ({
+          service_id: c.service_id,
+          qty: c.qty,
+          ...(c.pcs ? { pcs: c.pcs } : {})
+        })),
         discount: this.posDiscountAmount,
         promo_code: validPromoCode,
         paid_amount: finalPaid,
@@ -1144,13 +1159,60 @@ function laundryApp() {
         photo_data: this.pos.photo_data
       };
 
-      const cartSnapshot = this.pos.cart.map((c) => ({ ...c }));
+      // 2. Snapshot memakai itemsPayload agar pcs ikut terbawa
+      const cartSnapshot = itemsPayload.map((c) => ({ ...c }));
       const subtotalSnapshot = this.posSubtotal;
       let maxHours = 24;
       for (const c of cartSnapshot) {
         const srv = this.services.find((s) => s.service_id === c.service_id);
         if (srv && Number(srv.duration_hours) > maxHours) maxHours = Number(srv.duration_hours);
       }
+
+      // 3. Pasangkan kembali pcs ke objek order (berguna jika API tidak mengembalikan pcs)
+      const attachPcsToOrder = (targetOrder) => {
+        if (!targetOrder || typeof targetOrder !== 'object') return targetOrder;
+        let list = targetOrder.items;
+        const wasString = !Array.isArray(list) && typeof targetOrder.items_json === 'string';
+        if (wasString) {
+          try { list = JSON.parse(targetOrder.items_json); } catch (_) { list = null; }
+        }
+        if (!Array.isArray(list) || !list.length) return targetOrder;
+
+        const matchedIdx = new Set();
+        const updated = list.map((it, idx) => {
+          if (!it || typeof it !== 'object') return it;
+          let srcIdx = -1;
+          if (it.service_id !== undefined && it.service_id !== null) {
+            srcIdx = cartSnapshot.findIndex(
+              (c, ci) => !matchedIdx.has(ci) && String(c.service_id) === String(it.service_id)
+            );
+          } else if (cartSnapshot[idx] && !matchedIdx.has(idx)) {
+            srcIdx = idx;
+          }
+          const src = srcIdx >= 0 ? cartSnapshot[srcIdx] : null;
+          if (srcIdx >= 0) matchedIdx.add(srcIdx);
+
+          const existingPcs = parseInt(String(it.pcs ?? it.pieces ?? it.piece_count ?? '').replace(/[^\d]/g, ''), 10);
+          const finalPcs = Number.isFinite(existingPcs) && existingPcs > 0
+            ? existingPcs
+            : (Number(src?.pcs) || 0);
+
+          if (!finalPcs) return it;
+
+          const out = { ...it, pcs: finalPcs };
+          ['service_name', 'name'].forEach((key) => {
+            if (typeof out[key] === 'string' && out[key].trim()) {
+              const base = out[key].replace(/\s*\(\d+\s*(?:pcs|pc|potong|ptg)\)\s*$/i, '').trim();
+              out[key] = `${base} (${finalPcs} pcs)`;
+            }
+          });
+          return out;
+        });
+
+        return wasString
+          ? { ...targetOrder, items_json: JSON.stringify(updated) }
+          : { ...targetOrder, items: updated };
+      };
 
       const resetPosFields = () => {
         this.pos.customer_name = '';
@@ -1170,7 +1232,9 @@ function laundryApp() {
       };
 
       const saveOfflineFallback = () => {
-        const offlineOrder = this.buildOfflineOrderObject(orderPayload, cartSnapshot, subtotalSnapshot, maxHours);
+        const offlineOrder = attachPcsToOrder(
+          this.buildOfflineOrderObject(orderPayload, cartSnapshot, subtotalSnapshot, maxHours)
+        );
         this.orders.unshift(offlineOrder);
         this.saveLocalCache();
         this.enqueueOutboxAction({
@@ -1190,10 +1254,11 @@ function laundryApp() {
 
       this.loading = true;
       try {
-        const createdOrder = await this.apiFetch('/api/orders', {
+        const createdOrderRaw = await this.apiFetch('/api/orders', {
           method: 'POST',
           body: JSON.stringify(orderPayload)
         });
+        const createdOrder = attachPcsToOrder(createdOrderRaw);
 
         this.orders.unshift(createdOrder);
         this.saveLocalCache();
@@ -1885,6 +1950,36 @@ function laundryApp() {
         rawText58mm,
         text58mm: this.buildReceiptText58mm(order, rawText58mm) || rawText58mm
       };
+    },
+
+    isKiloanItem(item) {
+      const unit = String(item?.unit || item?.unit_label || '').trim();
+      return /^(kg|kilo|kilogram|kgs)$/i.test(unit);
+    },
+
+    _sanitizeItemPcs(item) {
+      const raw = String(item?.pcs ?? '').replace(/[^\d]/g, '');
+      const num = parseInt(raw, 10);
+      item.pcs = Number.isFinite(num) && num > 0 ? num : '';
+    },
+
+    _attachPcsToItems(items) {
+      return (Array.isArray(items) ? items : []).map((it) => {
+        const isKg = this.isKiloanItem(it);
+        const pcsNum = parseInt(String(it.pcs ?? '').replace(/[^\d]/g, ''), 10);
+        const validPcs = isKg && Number.isFinite(pcsNum) && pcsNum > 0 ? pcsNum : 0;
+
+        const rawName = String(it.service_name || it.name || '').trim();
+        const baseName = rawName.replace(/\s*\(\d+\s*(?:pcs|pc|potong|ptg)\)\s*$/i, '').trim();
+        const finalName = validPcs > 0 ? `${baseName} (${validPcs} pcs)` : baseName;
+
+        return {
+          ...it,
+          ...(it.service_name !== undefined ? { service_name: finalName } : {}),
+          ...(it.name !== undefined ? { name: finalName } : {}),
+          pcs: validPcs || null
+        };
+      });
     },
 
     _firstValid(...vals) {
