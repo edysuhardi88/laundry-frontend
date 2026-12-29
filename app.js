@@ -2190,7 +2190,7 @@ function laundryApp() {
         b.line(this._center32('tempat kami!'));
         b.line('').line('').line('');
 
-        this._sendBase64ToRawBT(b.toBase64(), 'Mengirim struk ke aplikasi RawBT...');
+        this._sendBase64ToRawBT(b.toBase64(), 'Mengirim struk v2 ke aplikasi RawBT...');
       } catch (err) {
         this.notify('Gagal mencetak struk: ' + (err?.message || err), 'error');
       }
