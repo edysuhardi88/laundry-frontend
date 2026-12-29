@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=overlays-content" />
   <meta name="theme-color" content="#5B21B6" />
   <title>LaundryPOS - Manajemen Laundry</title>
   <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png?v=1" />
@@ -733,18 +733,6 @@
   @media (max-width: 1023px) {
     .pos-main {
       padding-bottom: 88px !important;
-    }
-    body.kb-open .pos-main {
-      padding-bottom: 16px !important;
-    }
-    body.kb-open .mobile-bottom-nav {
-      display: none !important;
-    }
-    body.kb-open .pos-checkout-bar {
-      position: static !important;
-      border-top: 1px solid #f1f5f9 !important;
-      padding: 12px 0 0 0 !important;
-      box-shadow: none !important;
     }
   }
 </style>
@@ -4544,74 +4532,62 @@
 
   <script>
   (function () {
-    if (window.__kbWatcherInstalled) return;
-    window.__kbWatcherInstalled = true;
+    if (window.__fixedBottomLockInstalled) return;
+    window.__fixedBottomLockInstalled = true;
   
-    var baseH = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-    var wasShrunk = false;
-    var timer = null;
+    var baseH = window.innerHeight;
+    var locked = false;
   
-    function isTextField(el) {
-      if (!el || !el.tagName) return false;
-      var tag = el.tagName.toLowerCase();
-      if (tag === 'textarea') return true;
-      if (tag !== 'input') return false;
-      var type = (el.getAttribute('type') || 'text').toLowerCase();
-      return ['button','submit','reset','checkbox','radio','file','range','color','hidden','image'].indexOf(type) === -1;
+    function getNav() { return document.querySelector('.mobile-bottom-nav'); }
+    function getCheckout() { return document.querySelector('.pos-checkout-bar'); }
+  
+    function clearLock() {
+      var nav = getNav();
+      var co = getCheckout();
+      if (nav) { nav.style.top = ''; nav.style.bottom = ''; }
+      if (co) { co.style.top = ''; co.style.bottom = ''; }
+      locked = false;
     }
   
-    function getH() {
-      return window.visualViewport ? window.visualViewport.height : window.innerHeight;
-    }
-  
-    function setKbOpen(open) {
-      document.body.classList.toggle('kb-open', Boolean(open));
+    function applyLock() {
+      var nav = getNav();
+      var co = getCheckout();
+      var navH = nav ? (nav.offsetHeight || 64) : 64;
+      if (nav) {
+        nav.style.bottom = 'auto';
+        nav.style.top = (baseH - navH) + 'px';
+      }
+      if (co && co.offsetHeight > 0) {
+        co.style.bottom = 'auto';
+        co.style.top = (baseH - navH - co.offsetHeight) + 'px';
+      }
+      locked = true;
     }
   
     function sync() {
       if (window.innerWidth >= 1024) {
-        wasShrunk = false;
-        setKbOpen(false);
+        clearLock();
         return;
       }
-      var h = getH();
-      var focused = isTextField(document.activeElement);
-      if (!focused && h > baseH) baseH = h;
-      var shrunk = baseH > 0 && (baseH - h) > 130;
-  
-      if (shrunk) {
-        wasShrunk = true;
-        setKbOpen(true);
-      } else if (wasShrunk) {
-        wasShrunk = false;
-        setKbOpen(false);
+      var h = window.innerHeight;
+      if ((baseH - h) > 130) {
+        applyLock();
       } else {
-        setKbOpen(focused);
+        if (h > baseH) baseH = h;
+        if (locked) clearLock();
       }
-    }
-  
-    function schedule(ms) {
-      clearTimeout(timer);
-      timer = setTimeout(sync, ms);
     }
   
     window.addEventListener('orientationchange', function () {
+      clearLock();
       setTimeout(function () {
-        baseH = getH();
-        wasShrunk = false;
+        baseH = window.innerHeight;
         sync();
       }, 300);
     });
-    if (window.visualViewport) window.visualViewport.addEventListener('resize', sync);
     window.addEventListener('resize', sync);
-    document.addEventListener('focusin', function (e) {
-      if (window.innerWidth < 1024 && isTextField(e.target)) {
-        setKbOpen(true);
-      }
-      schedule(100);
-    });
     document.addEventListener('focusout', function () {
-      schedule(180);
+      setTimeout(sync, 200);
     });
   })();
   </script>
