@@ -1834,7 +1834,9 @@
         <!-- ===================================================== -->
         <!-- TAB A: POS KASIR (HP: 1 KOLOM | LAPTOP: 2 KOLOM)       -->
         <!-- ===================================================== -->
-        <main x-show="view === 'pos'" class="bg-[#F4F5F9] lg:bg-transparent p-3 pb-52 lg:p-6 lg:pb-6">
+        <main x-show="view === 'pos'"
+              :class="(posChange > 0 || (posGrandTotal > 0 && posRemainingDue > 0)) ? 'pb-40' : 'pb-32'"
+              class="bg-[#F4F5F9] lg:bg-transparent p-3 lg:p-6 lg:pb-6">
           <!-- Judul Desktop -->
           <div class="hidden lg:flex lg:items-center lg:justify-between mb-5">
             <div>
