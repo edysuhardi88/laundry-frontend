@@ -2133,7 +2133,7 @@ function laundryApp() {
         ? addrRaw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
         : parsed.addressLines;
 
-      const outletWa = this._fmtWaNumber(this._firstValid(
+      const outletWaRaw = this._firstValid(
         order.outlet_phone,
         order.outlet_wa,
         order.store_phone,
@@ -2145,7 +2145,10 @@ function laundryApp() {
         this.user?.outlet_phone,
         this.user?.outlet_wa,
         parsed.outletWa
-      ));
+      );
+      const outletWa = typeof this._fmtWaNumber === 'function'
+        ? this._fmtWaNumber(outletWaRaw)
+        : outletWaRaw;
 
       const orderId = this._firstValid(tagData?.orderId, order.order_id, order.invoice_no, order.id, '-');
       const createdLabel = this._fmtDateShort(
@@ -2198,11 +2201,50 @@ function laundryApp() {
           parsed.pcs
         )
       );
-      
-      // Subtotal & Total
-      beforeQr.push(this._rowLR('Subtotal', this._fmtRp(subtotal)));
-      if (discount > 0) beforeQr.push(this._rowLR('Diskon', '-' + this._fmtRp(discount)));
-      beforeQr.push(this._rowLR('TOTAL', this._fmtRp(total)));
+
+      const calcSubtotal = items.reduce((s, it) => s + (Number(it.subtotal) || 0), 0);
+      const subtotal = order.subtotal !== undefined && order.subtotal !== null && order.subtotal !== ''
+        ? (Number(order.subtotal) || 0)
+        : calcSubtotal;
+      const discount = Number(order.discount ?? order.discount_amount ?? 0) || 0;
+      const total = order.total !== undefined && order.total !== null && order.total !== ''
+        ? (Number(order.total) || 0)
+        : (order.grand_total !== undefined && order.grand_total !== null && order.grand_total !== ''
+            ? (Number(order.grand_total) || 0)
+            : Math.max(0, subtotal - discount));
+
+      const rawPayments = Array.isArray(order.payments)
+        ? order.payments
+        : (Array.isArray(order.payment_history) ? order.payment_history : []);
+
+      const paidFromList = rawPayments.reduce((s, p) => s + (Number(p.amount ?? p.nominal ?? 0) || 0), 0);
+      const hasPaidField = (order.paid_amount !== undefined && order.paid_amount !== null && order.paid_amount !== '')
+        || (order.dp_amount !== undefined && order.dp_amount !== null && order.dp_amount !== '');
+      const paidAmount = hasPaidField
+        ? (Number(order.paid_amount ?? order.dp_amount) || 0)
+        : (rawPayments.length ? paidFromList : 0);
+
+      const hasRemainingField = order.remaining_amount !== undefined && order.remaining_amount !== null && order.remaining_amount !== '';
+      const remaining = hasRemainingField
+        ? Math.max(0, Number(order.remaining_amount) || 0)
+        : Math.max(0, total - paidAmount);
+
+      const statusStr = String(order.payment_status || order.status_bayar || '').trim().toUpperCase();
+      const explicitlyUnpaid = /belum|unpaid|\bdp\b|partial|cicil|hutang|piutang/i.test(statusStr);
+      const explicitlyPaid = !explicitlyUnpaid && /^(lunas|paid|settled|selesai bayar)$/i.test(statusStr);
+      const isPaid = !explicitlyUnpaid && (explicitlyPaid || (total > 0 && remaining <= 0) || (total === 0 && paidAmount >= 0));
+
+      const mainMethod = String(
+        order.payment_method || rawPayments[rawPayments.length - 1]?.method || 'TUNAI'
+      ).toUpperCase();
+
+      const beforeQr = [];
+      // Kop nota tanpa pemotongan karakter
+      this._centerLines32(outletName).forEach((l) => beforeQr.push(l));
+      outletAddrLines.forEach((addrLine) => {
+        this._centerLines32(addrLine).forEach((l) => beforeQr.push(l));
+      });
+      if (outletWa) this._centerLines32(`WA: ${outletWa}`).forEach((l) => beforeQr.push(l));
       beforeQr.push(sepDash);
 
       // Info transaksi tanpa baris Pcs terpisah
@@ -2235,6 +2277,12 @@ function laundryApp() {
       } else {
         beforeQr.push('- Rincian item belum tercatat');
       }
+      beforeQr.push(sepDash);
+
+      // Subtotal & Total
+      beforeQr.push(this._rowLR('Subtotal', this._fmtRp(subtotal)));
+      if (discount > 0) beforeQr.push(this._rowLR('Diskon', '-' + this._fmtRp(discount)));
+      beforeQr.push(this._rowLR('TOTAL', this._fmtRp(total)));
       beforeQr.push(sepDash);
 
       // Pembayaran: LUNAS ringkas vs DP / riwayat bayar
