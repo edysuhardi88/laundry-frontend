@@ -4531,66 +4531,90 @@
   </script>
 
   <script>
-  (function () {
-    if (window.__fixedBottomLockInstalled) return;
-    window.__fixedBottomLockInstalled = true;
-  
-    var baseH = window.innerHeight;
-    var locked = false;
-  
-    function getNav() { return document.querySelector('.mobile-bottom-nav'); }
-    function getCheckout() { return document.querySelector('.pos-checkout-bar'); }
-  
-    function clearLock() {
-      var nav = getNav();
-      var co = getCheckout();
-      if (nav) { nav.style.top = ''; nav.style.bottom = ''; }
-      if (co) { co.style.top = ''; co.style.bottom = ''; }
-      locked = false;
+(function () {
+  if (window.__fixedNavCheckoutInstalled) return;
+  window.__fixedNavCheckoutInstalled = true;
+
+  var baseH = window.innerHeight;
+
+  function getEl(sel) { return document.querySelector(sel); }
+
+  function clearStyles(nav, co, main) {
+    if (nav) { nav.style.top = ''; nav.style.bottom = ''; }
+    if (co) { co.style.top = ''; co.style.bottom = ''; }
+    if (main) { main.style.removeProperty('padding-bottom'); }
+  }
+
+  function sync() {
+    var nav = getEl('.mobile-bottom-nav');
+    var co = getEl('.pos-checkout-bar');
+    var main = getEl('.pos-main');
+
+    if (window.innerWidth >= 1024) {
+      clearStyles(nav, co, main);
+      return;
     }
-  
-    function applyLock() {
-      var nav = getNav();
-      var co = getCheckout();
-      var navH = nav ? (nav.offsetHeight || 64) : 64;
+
+    var h = window.innerHeight;
+    var vv = window.visualViewport;
+    var navH = (nav && nav.offsetHeight) ? nav.offsetHeight : 64;
+    var coH = (co && co.offsetHeight) ? co.offsetHeight : 107;
+
+    var layoutShrunk = (baseH - h) > 130;
+    var kbOverlay = vv ? Math.max(0, Math.round(h - (vv.height + vv.offsetTop))) : 0;
+
+    if (layoutShrunk) {
       if (nav) {
         nav.style.bottom = 'auto';
         nav.style.top = (baseH - navH) + 'px';
       }
-      if (co && co.offsetHeight > 0) {
-        co.style.bottom = 'auto';
-        co.style.top = (baseH - navH - co.offsetHeight) + 'px';
+      if (co) {
+        co.style.top = '';
+        co.style.bottom = '0px';
       }
-      locked = true;
+      if (main) {
+        main.style.setProperty('padding-bottom', (coH + 16) + 'px', 'important');
+      }
+    } else if (kbOverlay > 100) {
+      if (nav) {
+        nav.style.top = '';
+        nav.style.bottom = '';
+      }
+      if (co) {
+        co.style.top = '';
+        co.style.bottom = Math.max(navH, kbOverlay) + 'px';
+      }
+      if (main) {
+        main.style.setProperty('padding-bottom', (kbOverlay + coH + 16) + 'px', 'important');
+      }
+    } else {
+      if (h > baseH) baseH = h;
+      clearStyles(nav, co, main);
     }
-  
-    function sync() {
-      if (window.innerWidth >= 1024) {
-        clearLock();
-        return;
-      }
-      var h = window.innerHeight;
-      if ((baseH - h) > 130) {
-        applyLock();
-      } else {
-        if (h > baseH) baseH = h;
-        if (locked) clearLock();
-      }
-    }
-  
-    window.addEventListener('orientationchange', function () {
-      clearLock();
-      setTimeout(function () {
-        baseH = window.innerHeight;
-        sync();
-      }, 300);
-    });
-    window.addEventListener('resize', sync);
-    document.addEventListener('focusout', function () {
-      setTimeout(sync, 200);
-    });
-  })();
-  </script>
+  }
+
+  window.addEventListener('orientationchange', function () {
+    clearStyles(getEl('.mobile-bottom-nav'), getEl('.pos-checkout-bar'), getEl('.pos-main'));
+    setTimeout(function () {
+      baseH = window.innerHeight;
+      sync();
+    }, 300);
+  });
+
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', sync);
+    window.visualViewport.addEventListener('scroll', sync);
+  }
+  window.addEventListener('resize', sync);
+  document.addEventListener('focusin', function () {
+    setTimeout(sync, 100);
+    setTimeout(sync, 300);
+  });
+  document.addEventListener('focusout', function () {
+    setTimeout(sync, 250);
+  });
+})();
+</script>
   
 </body>
 </html>
