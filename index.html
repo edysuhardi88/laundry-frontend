@@ -4553,8 +4553,15 @@
       return total;
     }
   
-    function clearAll(nav, co, main) {
+    function resetHeader(header) {
+      if (header) {
+        header.style.removeProperty('transform');
+      }
+    }
+  
+    function clearAll(header, nav, co, main) {
       document.body.style.removeProperty('padding-top');
+      resetHeader(header);
       if (nav) {
         nav.style.removeProperty('top');
         nav.style.removeProperty('bottom');
@@ -4588,7 +4595,7 @@
       observeElement(co);
   
       if (window.innerWidth >= 1024) {
-        clearAll(nav, co, main);
+        clearAll(header, nav, co, main);
         return;
       }
   
@@ -4601,8 +4608,9 @@
       var h = window.innerHeight;
       var vvH = vv ? vv.height : h;
       var vvTop = vv ? vv.offsetTop : 0;
+      var scaleOk = !vv || (vv.scale || 1) <= 1.05;
   
-      if (h > baseH && (!vv || (vv.scale || 1) <= 1.05)) {
+      if (h > baseH && scaleOk) {
         baseH = h;
       }
   
@@ -4610,6 +4618,7 @@
       var visualShrunk = (baseH - vvH) > 130;
   
       if (!layoutShrunk && !visualShrunk) {
+        resetHeader(header);
         if (nav) {
           nav.style.removeProperty('top');
           nav.style.removeProperty('bottom');
@@ -4632,7 +4641,13 @@
   
       var navH = (nav && nav.offsetHeight) ? nav.offsetHeight : 64;
       var coH = (co && co.offsetHeight) ? co.offsetHeight : 107;
+      var maxTop = Math.max(0, Math.round(h - vvH));
+      var topOffset = vv ? Math.min(maxTop, Math.max(0, Math.round(vvTop))) : 0;
       var offsetBottom = vv ? Math.max(0, Math.round(h - (vvH + vvTop))) : 0;
+  
+      if (header) {
+        header.style.setProperty('transform', (scaleOk && topOffset > 0) ? ('translate3d(0, ' + topOffset + 'px, 0)') : 'none', 'important');
+      }
   
       if (nav) {
         nav.style.setProperty('top', 'auto', 'important');
@@ -4661,7 +4676,7 @@
     }
   
     window.addEventListener('orientationchange', function () {
-      clearAll(getEl('.mobile-bottom-nav'), getEl('.pos-checkout-bar'), getEl('.pos-main'));
+      clearAll(getEl('.mobile-top-header'), getEl('.mobile-bottom-nav'), getEl('.pos-checkout-bar'), getEl('.pos-main'));
       setTimeout(function () {
         baseH = window.innerHeight;
         sync();
