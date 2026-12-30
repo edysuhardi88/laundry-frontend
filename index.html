@@ -731,8 +731,15 @@
 
   <style>
   @media (max-width: 1023px) {
+    .mobile-top-header {
+      position: fixed !important;
+      top: 0 !important;
+      left: 0 !important;
+      right: 0 !important;
+      z-index: 40 !important;
+    }
     .pos-main {
-      padding-bottom: 88px !important;
+      padding-bottom: 136px !important;
     }
   }
 </style>
@@ -1785,7 +1792,7 @@
     </aside>
 
     <!-- HEADER ATAS MOBILE -->
-    <header class="lg:hidden bg-[#5B21B6] text-white px-4 py-3.5 sticky top-0 z-20 shadow-sm flex items-center justify-between gap-2">
+    <header class="mobile-top-header lg:hidden bg-[#5B21B6] text-white px-4 py-3.5 fixed top-0 inset-x-0 z-40 shadow-sm flex items-center justify-between gap-2">
       <div class="flex items-center gap-2.5 min-w-0">
         <div class="w-7 h-7 lg:w-8 lg:h-8 rounded-lg bg-white p-0.5 shrink-0 flex items-center justify-center shadow-sm">
           <img src="/assets/logo-header.png"
@@ -4515,16 +4522,39 @@
 
   <script>
   (function () {
-    if (window.__fixedNavCheckoutInstalled) return;
-    window.__fixedNavCheckoutInstalled = true;
+    if (window.__fixedLayoutInstalled) return;
+    window.__fixedLayoutInstalled = true;
   
     var baseH = window.innerHeight;
     var vv = window.visualViewport;
     var rafId = null;
+    var ro = null;
   
     function getEl(sel) { return document.querySelector(sel); }
   
-    function clearStyles(nav, co, main) {
+    function getOuterBottomSpace(el) {
+      var total = 0;
+      if (!el) return total;
+      var cs = window.getComputedStyle(el);
+      total += parseFloat(cs.marginBottom) || 0;
+      total += parseFloat(cs.borderBottomWidth) || 0;
+  
+      var p = el.parentElement;
+      while (p && p !== document.documentElement) {
+        var ps = window.getComputedStyle(p);
+        if (ps.position === 'fixed' || ps.position === 'absolute') break;
+        total += parseFloat(ps.paddingBottom) || 0;
+        total += parseFloat(ps.borderBottomWidth) || 0;
+        if (p !== document.body) {
+          total += parseFloat(ps.marginBottom) || 0;
+        }
+        p = p.parentElement;
+      }
+      return total;
+    }
+  
+    function clearAll(nav, co, main) {
+      document.body.style.removeProperty('padding-top');
       if (nav) {
         nav.style.removeProperty('top');
         nav.style.removeProperty('bottom');
@@ -4540,15 +4570,32 @@
       }
     }
   
+    function observeElement(el) {
+      if (!ro || !el || el.__layoutObserved) return;
+      el.__layoutObserved = true;
+      ro.observe(el);
+    }
+  
     function applySync() {
       rafId = null;
+      var header = getEl('.mobile-top-header');
       var nav = getEl('.mobile-bottom-nav');
       var co = getEl('.pos-checkout-bar');
       var main = getEl('.pos-main');
   
+      observeElement(header);
+      observeElement(nav);
+      observeElement(co);
+  
       if (window.innerWidth >= 1024) {
-        clearStyles(nav, co, main);
+        clearAll(nav, co, main);
         return;
+      }
+  
+      if (header && header.offsetHeight > 0) {
+        document.body.style.setProperty('padding-top', header.offsetHeight + 'px', 'important');
+      } else {
+        document.body.style.removeProperty('padding-top');
       }
   
       var h = window.innerHeight;
@@ -4563,7 +4610,23 @@
       var visualShrunk = (baseH - vvH) > 130;
   
       if (!layoutShrunk && !visualShrunk) {
-        clearStyles(nav, co, main);
+        if (nav) {
+          nav.style.removeProperty('top');
+          nav.style.removeProperty('bottom');
+          nav.style.removeProperty('visibility');
+          nav.style.removeProperty('pointer-events');
+        }
+        if (co) {
+          co.style.removeProperty('top');
+          co.style.removeProperty('bottom');
+        }
+        if (main && co && co.offsetHeight > 0) {
+          var coBottom = parseFloat(window.getComputedStyle(co).bottom);
+          if (isNaN(coBottom)) coBottom = (nav && nav.offsetHeight) ? nav.offsetHeight : 64;
+          var outerPb = getOuterBottomSpace(main);
+          var targetPb = Math.max(16, Math.round(coBottom + co.offsetHeight - outerPb + 16));
+          main.style.setProperty('padding-bottom', targetPb + 'px', 'important');
+        }
         return;
       }
   
@@ -4593,8 +4656,12 @@
       rafId = requestAnimationFrame(applySync);
     }
   
+    if (window.ResizeObserver) {
+      ro = new ResizeObserver(sync);
+    }
+  
     window.addEventListener('orientationchange', function () {
-      clearStyles(getEl('.mobile-bottom-nav'), getEl('.pos-checkout-bar'), getEl('.pos-main'));
+      clearAll(getEl('.mobile-bottom-nav'), getEl('.pos-checkout-bar'), getEl('.pos-main'));
       setTimeout(function () {
         baseH = window.innerHeight;
         sync();
@@ -4607,6 +4674,10 @@
     }
     window.addEventListener('resize', sync);
     window.addEventListener('scroll', sync);
+    document.addEventListener('DOMContentLoaded', sync);
+    window.addEventListener('load', sync);
+    document.addEventListener('input', sync);
+    document.addEventListener('click', function () { setTimeout(sync, 60); });
     document.addEventListener('focusin', function () {
       setTimeout(sync, 80);
       setTimeout(sync, 250);
@@ -4615,6 +4686,8 @@
       setTimeout(sync, 180);
       setTimeout(sync, 350);
     });
+  
+    sync();
   })();
   </script>
   
