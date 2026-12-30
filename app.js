@@ -213,6 +213,14 @@ function laundryApp() {
       new_password: ''
     },
 
+    qrScannerOpen: false,
+    qrScannerStatus: '',
+    qrScannerError: '',
+    _qrUsingFallback: false,
+    _qrStream: null,
+    _qrRafId: null,
+    _qrInstance: null,
+
     async init() {
       const params = new URLSearchParams(window.location.search);
       // Pintasan keyboard rahasia (Ctrl + Shift + L) di halaman login
@@ -240,14 +248,18 @@ function laundryApp() {
       }
 
       if (trackParam && trackParam.includes('/')) {
-        const [tId, oId] = trackParam.split('/');
-        this.trackForm.tenant = tId;
-        this.trackForm.orderId = oId;
-        this.view = 'track';
-        await this.fetchPublicTracking();
-        return;
+        const slashIdx = trackParam.indexOf('/');
+        const tId = trackParam.slice(0, slashIdx).trim().toLowerCase();
+        const oId = trackParam.slice(slashIdx + 1).trim();
+        if (tId && oId) {
+          this.trackForm.tenant = tId;
+          this.trackForm.orderId = oId;
+          this.view = 'track';
+          await this.fetchPublicTracking();
+          return;
+        }
       }
-
+      
       window.addEventListener('online', () => {
         this.isOnline = true;
         this.notify('Koneksi internet kembali terhubung');
@@ -2429,10 +2441,17 @@ function laundryApp() {
       this._centerLines32('Terima kasih telah mencuci di').forEach((l) => afterQr.push(l));
       this._centerLines32('tempat kami!').forEach((l) => afterQr.push(l));
 
+      const tenant = this._getOutletCode(order);
+      const trackUrl = (tenant && orderId)
+        ? `https://app.loundra.web.id/?track=${encodeURIComponent(tenant)}/${encodeURIComponent(orderId)}`
+        : (orderId
+            ? `https://app.loundra.web.id/?track=${encodeURIComponent(orderId)}`
+            : 'https://app.loundra.web.id/');
+
       return {
         beforeQr,
         afterQr,
-        trackUrl: `https://app.loundra.web.id/?track=${encodeURIComponent(orderId)}`,
+        trackUrl,
         orderId
       };
     },
@@ -2483,6 +2502,78 @@ function laundryApp() {
           return btoa(binary);
         }
       };
+    },
+
+    _getOutletCode(order = null) {
+      return String(
+        order?.tenant_id ||
+        order?.tenant ||
+        order?.outlet_code ||
+        order?.outlet?.code ||
+        order?.outlet?.slug ||
+        this.tenantId ||
+        this.user?.tenant_id ||
+        this.user?.tenant ||
+        this.user?.outlet_code ||
+        this.settings?.tenant_id ||
+        this.settings?.tenant ||
+        this.settings?.outlet_code ||
+        this.settings?.shop_code ||
+        this.trackForm?.tenant ||
+        ''
+      ).trim().toLowerCase();
+    },
+
+    _buildTrackUrl(order) {
+      const orderId = String(
+        order?.invoice_number || order?.invoice_no || order?.order_id || order?.nota || ''
+      ).trim();
+      const tenant = this._getOutletCode(order);
+
+      if (tenant && orderId) {
+        return `${window.location.origin}/?track=${encodeURIComponent(tenant)}/${encodeURIComponent(orderId)}`;
+      }
+      if (orderId) {
+        return `${window.location.origin}/?track=${encodeURIComponent(orderId)}`;
+      }
+      return `${window.location.origin}/`;
+    },
+
+    extractInvoiceFromScan(rawText) {
+      const text = String(rawText || '').trim();
+      if (!text) return '';
+
+      try {
+        const url = new URL(text);
+        const trackVal = url.searchParams.get('track');
+        if (trackVal) {
+          const cleanTrack = trackVal.trim();
+          const slashIdx = cleanTrack.indexOf('/');
+          return slashIdx !== -1 ? cleanTrack.slice(slashIdx + 1).trim() : cleanTrack;
+        }
+        const targetKeys = ['orderid', 'order_id', 'nota', 'invoice', 'inv', 'order', 'code', 'no', 'id', 'q'];
+        for (const [k, v] of url.searchParams.entries()) {
+          if (targetKeys.includes(k.toLowerCase()) && v.trim()) {
+            return v.trim();
+          }
+        }
+      } catch (_) {}
+
+      const invMatch = text.match(/INV[-_][A-Z0-9-]+/i);
+      if (invMatch) return invMatch[0].toUpperCase();
+
+      if (text.includes('/') && !/^INV\//i.test(text)) {
+        const slashIdx = text.indexOf('/');
+        const afterSlash = text.slice(slashIdx + 1).trim();
+        if (afterSlash) return afterSlash;
+      }
+
+      if (text.includes('|')) {
+        const parts = text.split('|').map((p) => p.trim()).filter(Boolean);
+        return parts[parts.length - 1] || text;
+      }
+
+      return text;
     },
 
     _sendBase64ToRawBT(base64, message) {
@@ -2692,6 +2783,182 @@ function laundryApp() {
         this._sendBase64ToRawBT(b.toBase64(), `Mengirim ${totalBags} nota tag ke aplikasi RawBT...`);
       } catch (err) {
         this.notify('Gagal mencetak nota tag: ' + (err?.message || err), 'error');
+      }
+    },
+
+    extractInvoiceFromScan(rawText) {
+      const text = String(rawText || '').trim();
+      if (!text) return '';
+
+      try {
+        const url = new URL(text);
+        const keys = ['nota', 'invoice', 'inv', 'order', 'code', 'no', 'q'];
+        for (const key of keys) {
+          const val = url.searchParams.get(key);
+          if (val && val.trim()) return val.trim();
+        }
+        const parts = url.pathname.split('/').filter(Boolean);
+        const invPart = parts.find((p) => /^INV[-_]/i.test(p));
+        if (invPart) return decodeURIComponent(invPart);
+        if (parts.length > 0) return decodeURIComponent(parts[parts.length - 1]);
+      } catch (_) {
+        // Bukan URL, proses sebagai teks kode nota biasa
+      }
+
+      const invMatch = text.match(/INV[-_][A-Z0-9-]+/i);
+      if (invMatch) return invMatch[0].toUpperCase();
+
+      if (text.includes('|')) {
+        const parts = text.split('|').map((p) => p.trim()).filter(Boolean);
+        return parts[parts.length - 1] || text;
+      }
+
+      return text;
+    },
+
+    async openQrScanner() {
+      this.qrScannerError = '';
+      this.qrScannerStatus = 'Membuka kamera...';
+      this._qrUsingFallback = false;
+      this.qrScannerOpen = true;
+      await this.$nextTick();
+
+      if ('BarcodeDetector' in window && navigator.mediaDevices?.getUserMedia) {
+        try {
+          let formats = ['qr_code'];
+          if (typeof window.BarcodeDetector.getSupportedFormats === 'function') {
+            const supported = await window.BarcodeDetector.getSupportedFormats();
+            formats = ['qr_code', 'code_128', 'code_39', 'ean_13'].filter((f) => supported.includes(f));
+            if (formats.length === 0) formats = ['qr_code'];
+          }
+
+          const stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' } },
+            audio: false
+          });
+
+          if (!this.qrScannerOpen) {
+            stream.getTracks().forEach((t) => t.stop());
+            return;
+          }
+
+          this._qrStream = stream;
+          const video = this.$refs.qrVideo;
+          video.srcObject = stream;
+          video.setAttribute('playsinline', true);
+          await video.play();
+
+          const detector = new window.BarcodeDetector({ formats });
+          this.qrScannerStatus = 'Arahkan kamera ke QR nota tag atau struk';
+          this._runNativeQrLoop(video, detector);
+          return;
+        } catch (err) {
+          if (this._qrStream) {
+            this._qrStream.getTracks().forEach((t) => t.stop());
+            this._qrStream = null;
+          }
+          if (err?.name === 'NotAllowedError') {
+            this.qrScannerStatus = '';
+            this.qrScannerError = 'Izin kamera ditolak. Aktifkan izin kamera pada pengaturan situs browser.';
+            return;
+          }
+          if (err?.name === 'NotFoundError') {
+            this.qrScannerStatus = '';
+            this.qrScannerError = 'Kamera belakang tidak ditemukan pada perangkat ini.';
+            return;
+          }
+        }
+      }
+
+      if (typeof window.Html5Qrcode !== 'undefined') {
+        try {
+          this._qrUsingFallback = true;
+          await this.$nextTick();
+          this._qrInstance = new window.Html5Qrcode('qr-reader-fallback');
+          await this._qrInstance.start(
+            { facingMode: 'environment' },
+            { fps: 10, qrbox: { width: 220, height: 220 } },
+            (decodedText) => this.onQrScanned(decodedText),
+            () => {}
+          );
+          if (!this.qrScannerOpen) {
+            await this.closeQrScanner();
+            return;
+          }
+          this.qrScannerStatus = 'Arahkan kamera ke QR nota tag atau struk';
+          return;
+        } catch (_) {
+          this.qrScannerStatus = '';
+          this.qrScannerError = 'Gagal membuka kamera. Pastikan halaman diakses melalui HTTPS dan izin kamera aktif.';
+          return;
+        }
+      }
+
+      this.qrScannerStatus = '';
+      this.qrScannerError = 'Browser ini belum mendukung pemindai QR bawaan. Gunakan Chrome Android atau tambahkan pustaka html5-qrcode.';
+    },
+
+    _runNativeQrLoop(video, detector) {
+      if (!this.qrScannerOpen || !this._qrStream) return;
+
+      const scanFrame = async () => {
+        if (!this.qrScannerOpen || !this._qrStream) return;
+        try {
+          if (video.readyState >= 2) {
+            const codes = await detector.detect(video);
+            if (codes && codes.length > 0 && codes[0].rawValue) {
+              this.onQrScanned(codes[0].rawValue);
+              return;
+            }
+          }
+        } catch (_) {}
+        this._qrRafId = requestAnimationFrame(scanFrame);
+      };
+
+      this._qrRafId = requestAnimationFrame(scanFrame);
+    },
+
+    async onQrScanned(rawText) {
+      if (!this.qrScannerOpen) return;
+      const code = this.extractInvoiceFromScan(rawText);
+      if (!code) return;
+
+      if (navigator.vibrate) navigator.vibrate(80);
+      await this.closeQrScanner();
+
+      // Ganti "this.orderSearch" dengan nama properti x-model kotak cari di tab Antrean Anda
+      this.orderSearch = code;
+      // Jika pencarian mengambil data dari server, aktifkan pemanggilan fungsi ambil antrean Anda:
+      // await this.fetchOrders();
+    },
+
+    async closeQrScanner() {
+      this.qrScannerOpen = false;
+      this.qrScannerStatus = '';
+      this.qrScannerError = '';
+
+      if (this._qrRafId !== null) {
+        cancelAnimationFrame(this._qrRafId);
+        this._qrRafId = null;
+      }
+
+      if (this._qrStream) {
+        this._qrStream.getTracks().forEach((t) => t.stop());
+        this._qrStream = null;
+      }
+
+      const video = this.$refs.qrVideo;
+      if (video) video.srcObject = null;
+
+      if (this._qrInstance) {
+        const instance = this._qrInstance;
+        this._qrInstance = null;
+        try {
+          if (instance.isScanning) await instance.stop();
+        } catch (_) {}
+        try {
+          instance.clear();
+        } catch (_) {}
       }
     },
 
