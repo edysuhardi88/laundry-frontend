@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=overlays-content" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-visual" />
   <meta name="theme-color" content="#5B21B6" />
   <title>LaundryPOS - Manajemen Laundry</title>
   <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png?v=1" />
@@ -2315,23 +2315,6 @@
                     </div>
                   </div>
                 </div>
-
-                <!-- Bar Checkout (Menempel di atas bottom nav pada HP, normal di dalam kartu pada desktop) -->
-                <div :class="keyboardOpen
-                       ? 'static z-auto border-t border-slate-100 px-0 pt-3 pb-0 shadow-none'
-                       : 'fixed bottom-16 inset-x-0 z-30 border-t border-slate-200 px-4 pt-2.5 pb-3 shadow-[0_-4px_16px_rgba(15,23,42,0.06)]'"
-                     class="bg-white space-y-2 lg:static lg:z-auto lg:border-t lg:border-slate-100 lg:px-0 lg:pt-3 lg:pb-0 lg:shadow-none">
-                  <!-- Baris Kembalian / Sisa Tagihan -->
-                  <div x-show="posChange > 0"
-                       class="flex items-center justify-between px-3 py-1.5 rounded-lg bg-emerald-50 text-[#0D9488] text-xs font-semibold">
-                    <span>Kembalian</span>
-                    <span class="flex items-center gap-1 font-bold">
-                      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M3 7h18v10H3V7zm4 5h.01M17 12h.01M12 10a2 2 0 100 4 2 2 0 000-4z" />
-                      </svg>
-                      <span x-text="'Rp ' + formatNum(posChange)"></span>
-                    </span>
-                  </div>
 
                   <!-- Bar Checkout (Menempel di atas bottom nav pada HP, normal di dalam kartu pada desktop) -->
                 <div class="pos-checkout-bar fixed bottom-16 inset-x-0 z-30 bg-white border-t border-slate-200 px-4 pt-2.5 pb-3 space-y-2 shadow-[0_-4px_16px_rgba(15,23,42,0.06)] lg:static lg:z-auto lg:border-t lg:border-slate-100 lg:px-0 lg:pt-3 lg:pb-0 lg:shadow-none">
