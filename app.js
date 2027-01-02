@@ -222,8 +222,8 @@ function laundryApp() {
     _qrInstance: null,
 
     saveTenantIdAuto() {
-      const value = (this.tenantId || '').trim();
-      if (!value) return;
+      const cleanTenant = (this.tenantId || '').trim();
+      if (!cleanTenant) return;
       localStorage.setItem('lndry_tenant', cleanTenant);
     },
 
