@@ -1,4 +1,4 @@
-const CACHE_NAME = 'laundrypos-offline-v29';
+const CACHE_NAME = 'laundrypos-offline-v30';
 
 const APP_SHELL_ASSETS = [
   './',
