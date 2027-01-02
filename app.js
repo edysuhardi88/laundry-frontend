@@ -221,6 +221,12 @@ function laundryApp() {
     _qrRafId: null,
     _qrInstance: null,
 
+    saveTenantIdAuto() {
+      const value = (this.tenantId || '').trim();
+      if (!value) return;
+      localStorage.setItem('lndry_tenant', cleanTenant);
+    },
+
     async init() {
       const params = new URLSearchParams(window.location.search);
       // Pintasan keyboard rahasia (Ctrl + Shift + L) di halaman login
