@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="/assets/favicon-16.png?v=1" />
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png?v=1" />
   <link rel="manifest" href="/manifest.json" />
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.tailwindcss.com" crossorigin="anonymous"></script>
   <script>
     (function () {
       const DEVICE_KEY = 'laundrypos_device_id';
@@ -108,11 +108,14 @@
   
       window.addEventListener('error', function (event) {
         if (event.message) {
+          if (event.message === 'Script error.' && !event.filename) return;
           const loc = event.filename ? event.filename + ':' + (event.lineno || 0) : '';
           const stack = (event.error && event.error.stack) || loc;
           report('window.error', event.message, stack);
         } else if (event.target && event.target.tagName === 'SCRIPT') {
-          report('window.error', 'Gagal memuat skrip: ' + (event.target.src || 'inline'), '');
+          const src = event.target.src || 'inline';
+          if (src.includes('cloudflareinsights.com')) return;
+          report('window.error', 'Gagal memuat skrip: ' + src, '');
         }
       }, true);
   
@@ -137,12 +140,12 @@
     })();
   </script>
   <script src="./app.js"></script>
-  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script src="https://unpkg.com/html5-qrcode/html5-qrcode.min.js" defer></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/html5-qrcode/html5-qrcode.min.js" crossorigin="anonymous" defer></script>
   
   <style>
     [x-cloak] { display: none !important; }
