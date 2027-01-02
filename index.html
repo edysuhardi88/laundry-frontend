@@ -1963,16 +1963,17 @@
                 </div>
 
                 <!-- Grid Layanan 2 Kolom -->
-                <div class="grid grid-cols-2 gap-2 max-h-52 overflow-y-auto">
+                <div class="grid grid-cols-2 gap-2 max-h-28 overflow-y-auto pr-1">
                   <template x-for="srv in filteredPosServices" :key="srv.service_id">
                     <button type="button" @click="pickPosService(srv)"
                             :class="(isInCart(srv.service_id) || pos.selectedServiceId === srv.service_id)
                               ? 'border-[#6D28D9] bg-[#F5F3FF] text-[#5B21B6] font-semibold'
                               : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'"
-                            class="flex items-center justify-between gap-1 px-2.5 py-2.5 rounded-xl border text-left text-xs leading-snug transition min-w-0">
-                      <span class="truncate">
-                        <span x-text="srv.name"></span>
-                        <span class="opacity-80" x-text="` • Rp${formatNum(srv.price)}/${srv.unit}`"></span>
+                            class="flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl border text-left transition min-w-0">
+                      <span class="flex flex-col gap-0.5 min-w-0 flex-1">
+                        <span class="text-xs leading-snug truncate" x-text="srv.name"></span>
+                        <span class="text-[11px] leading-tight font-normal opacity-80 truncate"
+                              x-text="`Rp${formatNum(srv.price)}/${srv.unit}`"></span>
                       </span>
                       <svg x-show="isInCart(srv.service_id)" class="w-4 h-4 shrink-0 text-[#6D28D9]" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
